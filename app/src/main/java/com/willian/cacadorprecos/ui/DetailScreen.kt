@@ -112,6 +112,8 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit, onLer: (String
         )
         Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
 
+            ResultadoPesquisa(p, id in state.checkingIds)
+
             // ---- preço atual e gráfico ----
             AppCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -574,12 +576,13 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit, onLer: (String
                 Button(
                     onClick = {
                         Scheduler.runOne(ctx, id)
-                        Toast.makeText(ctx, "Verificando…", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(ctx, "Pesquisa iniciada", Toast.LENGTH_SHORT).show()
                     },
+                    enabled = id !in state.checkingIds,
                     modifier = Modifier.weight(1f).height(48.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Pal.Teal, contentColor = Color.White)
-                ) { Text("Verificar agora", fontWeight = FontWeight.Bold) }
+                ) { Text(if (id in state.checkingIds) "Pesquisando…" else "Verificar agora", fontWeight = FontWeight.Bold) }
                 OutlinedButton(
                     onClick = { Repo.editProduct(id) { it.copy(paused = !it.paused) } },
                     modifier = Modifier.weight(1f).height(48.dp),

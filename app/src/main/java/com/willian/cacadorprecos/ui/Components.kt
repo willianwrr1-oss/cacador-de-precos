@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.willian.cacadorprecos.data.Fmt
+import com.willian.cacadorprecos.data.Product
 
 /** Cores de uma variação de preço: queda (bom), alta (atenção) ou estável. */
 data class Tone(val bg: Color, val fg: Color, val line: Color)
@@ -186,6 +187,29 @@ fun ChipBtn(label: String, selected: Boolean, onClick: () -> Unit, modifier: Mod
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
+    }
+}
+
+/** "Pesquisando…" enquanto a busca do produto roda e, depois, a mensagem do resultado. */
+@Composable
+fun ResultadoPesquisa(p: Product, pesquisando: Boolean, modifier: Modifier = Modifier) {
+    if (!pesquisando && p.resultMsg.isBlank()) return
+    val (bg, fg) = when {
+        pesquisando -> Pal.BlueBg to Pal.BlueFg
+        p.resultKind == "queda" || p.resultKind == "voltou" || p.resultKind == "primeiro" -> Pal.GoodBg to Pal.GoodFg
+        p.resultKind == "alta" || p.resultKind == "erro" || p.resultKind == "esgotado" -> Pal.UpBg to Pal.UpFg
+        else -> Pal.FlatBg to Pal.FlatFg
+    }
+    Column(
+        modifier.fillMaxWidth().background(bg, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        Text(
+            if (pesquisando) "Pesquisando preços… pode levar 1 ou 2 minutos." else p.resultMsg,
+            fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = fg
+        )
+        if (!pesquisando && p.lastCheck > 0L && p.resultKind != "erro") {
+            Text(Fmt.time(p.lastCheck), fontSize = 11.sp, color = fg)
+        }
     }
 }
 

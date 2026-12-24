@@ -133,7 +133,7 @@ fun HomeScreen(
             }
             items(lista, key = { it.id }) { p ->
                 ProductCard(
-                    p, onClick = { onOpen(p.id) }, onRefresh = { onRefreshOne(p.id) },
+                    p, pesquisando = p.id in state.checkingIds, onClick = { onOpen(p.id) }, onRefresh = { onRefreshOne(p.id) },
                     onEdit = { onOpen(p.id) }, onDelete = { excluir = p }
                 )
             }
@@ -175,7 +175,7 @@ private fun Tile(modifier: Modifier, number: String, label: String, color: Color
 }
 
 @Composable
-private fun ProductCard(p: Product, onClick: () -> Unit, onRefresh: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun ProductCard(p: Product, pesquisando: Boolean, onClick: () -> Unit, onRefresh: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     val cur = p.current
     val tone = toneFor(p.changePct)
     AppCard(
@@ -201,10 +201,11 @@ private fun ProductCard(p: Product, onClick: () -> Unit, onRefresh: () -> Unit, 
             }
             val ch = p.changePct
             if (ch != null) Pill(Fmt.pct(ch), tone.bg, tone.fg, Modifier.padding(top = 4.dp))
-            IconButton(onClick = onRefresh, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Filled.Refresh, contentDescription = "Atualizar este produto agora", tint = Pal.Teal)
+            IconButton(onClick = onRefresh, enabled = !pesquisando, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Filled.Refresh, contentDescription = "Atualizar este produto agora", tint = if (pesquisando) Pal.Border else Pal.Teal)
             }
         }
+        ResultadoPesquisa(p, pesquisando, Modifier.padding(top = 10.dp))
         if (cur != null) {
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

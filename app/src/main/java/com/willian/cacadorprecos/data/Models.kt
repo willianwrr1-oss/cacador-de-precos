@@ -65,7 +65,10 @@ data class Product(
     /** Resultado da última leitura de cada link cadastrado (endereço -> mensagem). */
     val linkMsgs: Map<String, String> = emptyMap(),
     /** Anúncios que o usuário marcou como "não é este produto" (ver [chaveAnuncio]). */
-    val recusados: Set<String> = emptySet()
+    val recusados: Set<String> = emptySet(),
+    /** Mensagem da última pesquisa concluída e o tipo dela (ver [resultadoDe]). */
+    val resultMsg: String = "",
+    val resultKind: String = ""
 ) {
     /**
      * Melhor oferta disponível agora, vinda da última busca. Fica nula quando a busca não achou nenhuma
@@ -122,5 +125,7 @@ data class AppState(
     val alerts: List<AlertItem> = emptyList(),
     val settings: Settings = Settings(),
     val status: Map<String, StoreStatus> = emptyMap(),
-    val checking: Boolean = false
+    val checking: Boolean = false,
+    /** Produtos com pesquisa em andamento. */
+    val checkingIds: Set<String> = emptySet()
 )

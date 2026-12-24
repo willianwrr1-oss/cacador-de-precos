@@ -27,6 +27,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -99,6 +100,11 @@ fun AppRoot() {
     val upd by Updater.state.collectAsState()
     var route by remember { mutableStateOf<Route>(Route.Home) }
     val naoLidos = state.alerts.count { it.unread }
+
+    // mensagem ao fim de cada pesquisa, em qualquer tela do app
+    LaunchedEffect(Unit) {
+        Repo.avisos.collect { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
+    }
 
     BackHandler(enabled = route != Route.Home) {
         val r = route

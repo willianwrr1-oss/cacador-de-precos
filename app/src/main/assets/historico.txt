@@ -1,3 +1,8 @@
+## 1.9.4 - 24/12/2026
+- Cada produto mostra "Pesquisando preços…" durante a busca e, no fim, o resultado: sem atualização no preço, queda, alta, primeiro preço, produto de volta, indisponível ou sem internet
+- A mesma mensagem aparece na tela quando a pesquisa termina com o app aberto
+- Inclui a correção de produtos esgotados da 1.9.3
+
 ## 1.9.3 - 24/12/2026
 - Produto esgotado não aparece mais como preço atual: o app confere a disponibilidade antes de ler o valor
 - Em página de produto esgotado, o preço dos itens patrocinados ou relacionados não é mais lido

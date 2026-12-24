@@ -1,8 +1,11 @@
 package com.willian.cacadorprecos.data
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,6 +21,14 @@ object Repo {
     private var file: File? = null
     private val _state = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = _state.asStateFlow()
+
+    /** Avisos rápidos para a tela quando uma pesquisa termina. */
+    private val _avisos = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val avisos: SharedFlow<String> = _avisos.asSharedFlow()
+
+    fun avisar(texto: String) {
+        _avisos.tryEmit(texto)
+    }
 
     fun newId(): String = UUID.randomUUID().toString()
 
@@ -84,13 +95,13 @@ object Repo {
     }
 
     fun clearProductHistory(id: String) = editProduct(id) {
-        it.copy(history = emptyList(), lowest = null, lastAlertPrice = null, lastError = null, offers = emptyList())
+        it.copy(history = emptyList(), lowest = null, lastAlertPrice = null, lastError = null, offers = emptyList(), resultMsg = "", resultKind = "")
     }
 
     fun clearHistory() = update { s ->
         s.copy(
             products = s.products.map {
-                it.copy(history = emptyList(), lowest = null, lastAlertPrice = null, lastError = null, offers = emptyList())
+                it.copy(history = emptyList(), lowest = null, lastAlertPrice = null, lastError = null, offers = emptyList(), resultMsg = "", resultKind = "")
             },
             alerts = emptyList()
         )
@@ -160,6 +171,8 @@ object Repo {
         if (p.lastAlertPrice != null) o.put("lastAlert", p.lastAlertPrice)
         o.put("lastCheck", p.lastCheck)
         if (p.lastError != null) o.put("err", p.lastError)
+        o.put("rmsg", p.resultMsg)
+        o.put("rkind", p.resultKind)
         return o
     }
 
@@ -190,7 +203,9 @@ object Repo {
         offers = o.optJSONArray("offers").objs { pointFromJson(it) },
         lastAlertPrice = o.dbl("lastAlert"),
         lastCheck = o.optLong("lastCheck"),
-        lastError = o.str("err")
+        lastError = o.str("err"),
+        resultMsg = o.optString("rmsg"),
+        resultKind = o.optString("rkind")
     )
 
     private fun toJson(s: AppState): JSONObject {

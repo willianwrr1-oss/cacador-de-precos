@@ -6,6 +6,8 @@ import com.willian.cacadorprecos.data.Fmt
 import com.willian.cacadorprecos.data.PricePoint
 import com.willian.cacadorprecos.data.Product
 import com.willian.cacadorprecos.data.Repo
+import com.willian.cacadorprecos.data.Resultado
+import com.willian.cacadorprecos.data.resultadoDe
 import com.willian.cacadorprecos.net.Matcher
 import com.willian.cacadorprecos.net.Nivel
 import com.willian.cacadorprecos.net.PriceFetcher
@@ -20,7 +22,18 @@ object Checker {
             val ids = Repo.state.value.products.filter { !it.paused }
                 .sortedBy { it.lastCheck } // se o Android interromper, os que faltaram vão primeiro na próxima
                 .map { it.id }
-            for (id in ids) checkOne(ctx, id)
+            val tipos = ids.mapNotNull { pesquisar(ctx, it)?.kind }
+            if (tipos.isNotEmpty()) {
+                val novos = tipos.count { it == "queda" || it == "alta" || it == "voltou" || it == "primeiro" }
+                Repo.avisar(
+                    "Pesquisa concluída em " + tipos.size + (if (tipos.size == 1) " produto: " else " produtos: ") +
+                        when (novos) {
+                            0 -> "nenhum preço mudou"
+                            1 -> "1 com preço novo"
+                            else -> "$novos com preço novo"
+                        }
+                )
+            }
         } finally {
             Repo.update { s ->
                 s.copy(checking = false, settings = s.settings.copy(lastRun = System.currentTimeMillis()))
@@ -31,13 +44,25 @@ object Checker {
     suspend fun runOne(ctx: Context, id: String) {
         Repo.update { it.copy(checking = true) }
         try {
-            checkOne(ctx, id)
+            pesquisar(ctx, id)?.let { Repo.avisar(it.text) }
         } finally {
             Repo.update { it.copy(checking = false) }
         }
     }
 
-    private suspend fun checkOne(ctx: Context, id: String) {
+    /** Pesquisa um produto, marcando-o como "em andamento", e guarda a mensagem do resultado. */
+    private suspend fun pesquisar(ctx: Context, id: String): Resultado? {
+        Repo.update { it.copy(checkingIds = it.checkingIds + id) }
+        try {
+            val r = checkOne(ctx, id) ?: return null
+            Repo.editProduct(id) { it.copy(resultMsg = r.text, resultKind = r.kind) }
+            return r
+        } finally {
+            Repo.update { it.copy(checkingIds = it.checkingIds - id) }
+        }
+    }
+
+    private suspend fun checkOne(ctx: Context, id: String): Resultado? {
         // leituras antigas que a regra atual não aceitaria (peça, outro modelo) saem do histórico
         Repo.state.value.products.firstOrNull { it.id == id }?.let { p ->
             val m = Matcher(p.name, p.model, p.codes)
@@ -47,7 +72,7 @@ object Checker {
             }
         }
         val before = Repo.state.value
-        val p0 = before.products.firstOrNull { it.id == id } ?: return
+        val p0 = before.products.firstOrNull { it.id == id } ?: return null
         val res = PriceFetcher.fetch(p0, before.settings)
         val now = System.currentTimeMillis()
         // o menor preço entre os anúncios com a maior certeza (código/link, depois descrição, depois parecido)
@@ -113,6 +138,8 @@ object Checker {
 
         val a = fired
         if (a != null) notifyIfAllowed(ctx, a)
+        val depois = Repo.state.value.products.firstOrNull { it.id == id } ?: return null
+        return resultadoDe(p0, depois, res.semRede, res.indisponiveis.isNotEmpty())
     }
 
     /** Registra um preço que o usuário leu abrindo a página da loja dentro do app. */
