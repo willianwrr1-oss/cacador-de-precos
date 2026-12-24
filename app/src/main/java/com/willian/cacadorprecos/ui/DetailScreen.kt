@@ -49,11 +49,12 @@ import com.willian.cacadorprecos.data.Fmt
 import com.willian.cacadorprecos.data.ProductLink
 import com.willian.cacadorprecos.data.Repo
 import com.willian.cacadorprecos.data.Stores
+import com.willian.cacadorprecos.net.Matcher
 import com.willian.cacadorprecos.net.PriceParser
 import com.willian.cacadorprecos.work.Scheduler
 
 @Composable
-fun DetailScreen(state: AppState, id: String, onBack: () -> Unit) {
+fun DetailScreen(state: AppState, id: String, onBack: () -> Unit, onLer: (String) -> Unit) {
     val ctx = LocalContext.current
     val p = state.products.firstOrNull { it.id == id }
     LaunchedEffect(p == null) { if (p == null) onBack() }
@@ -374,6 +375,25 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit) {
                 )
             }
 
+            // ---- leitura assistida ----
+            AppCard {
+                Text("Procurar você mesmo", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                Text(
+                    "Para lojas que bloqueiam a leitura automática. Abra a loja aqui dentro, entre no produto e toque em \"Usar este preço\". Ele entra na lista, no histórico e nos alertas, e vale por 3 dias.",
+                    fontSize = 12.sp, color = Pal.Muted, lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
+                )
+                val busca = Matcher(p.name, p.model, p.codes).consultas().firstOrNull() ?: p.name
+                Stores.ALL.filter { !it.web }.chunked(2).forEach { linha ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        linha.forEach { st ->
+                            ChipBtn(st.name, false, { onLer(Stores.searchUrl(st, state.settings, busca)) }, Modifier.weight(1f))
+                        }
+                        if (linha.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+
             // ---- links ----
             AppCard {
                 Text("Links das lojas", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
@@ -396,7 +416,10 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit) {
                                     fontSize = 12.sp, color = Pal.GoodFg, fontWeight = FontWeight.SemiBold
                                 )
                             } else if (msg != null && msg != "ok") {
-                                Text(msg, fontSize = 11.sp, color = Pal.UpFg, lineHeight = 15.sp, maxLines = 3)
+                                Text(msg, fontSize = 11.sp, color = Pal.UpFg, lineHeight = 15.sp, maxLines = 6)
+                                TextButton(onClick = { onLer(l.url) }) {
+                                    Text("Abrir e ler o preço", color = Pal.Teal, fontWeight = FontWeight.Bold)
+                                }
                             } else if (msg == null) {
                                 Text("ainda sem leitura", fontSize = 11.sp, color = Pal.Muted)
                             }
@@ -587,6 +610,7 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit) {
 
 /** Como o anúncio foi reconhecido, em palavras. */
 private fun confirmacao(how: String): String? = when (how) {
+    "manual" -> "Lido por você na página"
     "link" -> "Link cadastrado"
     "codigo" -> "Código confirmado no anúncio"
     "pagina" -> "Código confirmado na ficha técnica"

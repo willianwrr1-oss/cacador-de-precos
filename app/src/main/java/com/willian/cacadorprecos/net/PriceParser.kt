@@ -285,8 +285,7 @@ object PriceParser {
 
     private val BLOQUEIO = Regex(
         "nao e possivel acessar|access denied|acesso negado|captcha|robot check|are you (a )?human|voce e humano|" +
-            "just a moment|verifique se voce|verificacao de seguranca|attention required|pardon our interruption|" +
-            "pagina da web nao disponivel|webpage not available|account-verification"
+            "just a moment|verifique se voce|verificacao de seguranca|attention required|pardon our interruption|account-verification"
     )
 
     fun ehBloqueio(html: String): Boolean {

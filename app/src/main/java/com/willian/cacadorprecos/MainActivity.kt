@@ -45,6 +45,7 @@ import com.willian.cacadorprecos.ui.DetailScreen
 import com.willian.cacadorprecos.ui.HomeScreen
 import com.willian.cacadorprecos.ui.Pal
 import com.willian.cacadorprecos.ui.PrecosTheme
+import com.willian.cacadorprecos.ui.ReaderScreen
 import com.willian.cacadorprecos.ui.SettingsScreen
 import com.willian.cacadorprecos.ui.SourcesScreen
 import com.willian.cacadorprecos.ui.UpdateBadge
@@ -60,6 +61,7 @@ sealed class Route {
     object Update : Route()
     object Add : Route()
     data class Detail(val id: String) : Route()
+    data class Ler(val id: String, val url: String) : Route()
 }
 
 class MainActivity : ComponentActivity() {
@@ -98,7 +100,10 @@ fun AppRoot() {
     var route by remember { mutableStateOf<Route>(Route.Home) }
     val naoLidos = state.alerts.count { it.unread }
 
-    BackHandler(enabled = route != Route.Home) { route = if (route == Route.Update) Route.Settings else Route.Home }
+    BackHandler(enabled = route != Route.Home) {
+        val r = route
+        route = if (r == Route.Update) Route.Settings else if (r is Route.Ler) Route.Detail(r.id) else Route.Home
+    }
 
     val cores = NavigationBarItemDefaults.colors(
         selectedIconColor = Pal.Teal,
@@ -111,7 +116,7 @@ fun AppRoot() {
     Scaffold(
         containerColor = Pal.Bg,
         bottomBar = {
-            if (route != Route.Add) {
+            if (route != Route.Add && route !is Route.Ler) {
                 NavigationBar(containerColor = Color.White) {
                     NavigationBarItem(
                         selected = route == Route.Home || route is Route.Detail,
@@ -169,7 +174,10 @@ fun AppRoot() {
                         Toast.makeText(ctx, "Atualizando o preço deste produto…", Toast.LENGTH_SHORT).show()
                     }
                 )
-                is Route.Detail -> DetailScreen(state, r.id, onBack = { route = Route.Home })
+                is Route.Detail -> DetailScreen(
+                    state, r.id, onBack = { route = Route.Home }, onLer = { u -> route = Route.Ler(r.id, u) }
+                )
+                is Route.Ler -> ReaderScreen(state, r.id, r.url, onBack = { route = Route.Detail(r.id) })
                 Route.Alerts -> AlertsScreen(state, onOpen = { route = Route.Detail(it) })
                 Route.Sources -> SourcesScreen(state)
                 Route.Settings -> SettingsScreen(state, upd, onUpdate = { route = Route.Update })

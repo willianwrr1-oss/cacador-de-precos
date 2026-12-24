@@ -1,3 +1,8 @@
+## 1.9.1 - 24/12/2026
+- Corrigida a mensagem "A loja bloqueou a leitura automática", que aparecia também quando a página não abria por falta de rede ou economia de bateria
+- Cada link que falha mostra o motivo das duas tentativas: leitura direta e navegador
+- Novo "Procurar você mesmo": abra a loja dentro do app e guarde o preço da página com um toque
+
 ## 1.9.0 - 24/12/2026
 - Pesquisa de preços refeita: o app reconhece o código do produto mesmo escrito com espaço, hífen ou sufixo, no título, nos dados do anúncio e na ficha técnica
 - Quando a loja não informa o código, a descrição quase idêntica também vale (mesma marca, capacidade, tamanho, memória, voltagem e versão)

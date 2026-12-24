@@ -43,11 +43,16 @@ object Checker {
         // o menor preço entre os anúncios com a maior certeza (código/link, depois descrição, depois parecido)
         val certeza = res.quotes.maxOfOrNull { it.certeza } ?: 0
         val best = res.quotes.filter { it.certeza == certeza }.minByOrNull { it.price }
+        // preço lido por você na página da loja vale por 3 dias, se a busca automática não trouxe outro dela
+        val lojasLidas = res.quotes.map { it.store }.toSet()
+        val manuais = Repo.state.value.products.firstOrNull { it.id == id }?.offers.orEmpty()
+            .filter { it.how == "manual" && now - it.time < 3 * 86_400_000L && it.store !in lojasLidas }
         // um preço por loja (o menor de cada), do mais barato para o mais caro
         val ofertas = res.quotes.groupBy { if (it.url.isNotBlank()) it.url else it.store }
             .map { (_, qs) -> qs.minBy { it.price } }
             .sortedBy { it.price }
             .map { PricePoint(now, it.price, it.store, it.url, it.title, it.como) }
+            .plus(manuais).sortedBy { it.price }
         var fired: AlertItem? = null
 
         val falhas = res.status.entries.filter { !it.value.ok }
@@ -56,6 +61,16 @@ object Checker {
         Repo.update { st ->
             val p = st.products.firstOrNull { it.id == id } ?: return@update st
             val status = st.status + res.status
+            // nenhuma leitura automática, ou a manual continua sendo a mais barata: mantém o histórico como está
+            val manual = manuais.minByOrNull { it.price }
+            if (manual != null && (best == null || manual.price <= best.price)) {
+                return@update st.copy(
+                    status = status,
+                    products = st.products.map {
+                        if (it.id == id) it.copy(lastCheck = now, lastError = falhas.ifBlank { null }, offers = ofertas, linkMsgs = res.linkMsgs) else it
+                    }
+                )
+            }
             if (best == null) {
                 val err = if (res.status.isEmpty()) "Nenhuma fonte ativa (confira se há link cadastrado e a loja está ligada em Fontes)"
                 else "Nenhum preço encontrado. " + falhas
@@ -78,6 +93,26 @@ object Checker {
             )
         }
 
+        val a = fired
+        if (a != null) notifyIfAllowed(ctx, a)
+    }
+
+    /** Registra um preço que o usuário leu abrindo a página da loja dentro do app. */
+    fun registrarManual(ctx: Context, id: String, loja: String, preco: Double, url: String, titulo: String) {
+        val now = System.currentTimeMillis()
+        val q = PriceFetcher.Quote(loja, preco, url, titulo, "manual")
+        var fired: AlertItem? = null
+        Repo.update { st ->
+            val p = st.products.firstOrNull { it.id == id } ?: return@update st
+            val ofertas = (p.offers.filter { it.store != loja } + PricePoint(now, preco, loja, url, titulo, "manual")).sortedBy { it.price }
+            // só entra no histórico se for o melhor preço do momento
+            val (np0, alert) = if (ofertas.first().store == loja) record(p, q, now) else Pair(p, null)
+            fired = alert
+            st.copy(
+                products = st.products.map { if (it.id == id) np0.copy(offers = ofertas, linkMsgs = p.linkMsgs - url) else it },
+                alerts = if (alert != null) (listOf(alert) + st.alerts).take(60) else st.alerts
+            )
+        }
         val a = fired
         if (a != null) notifyIfAllowed(ctx, a)
     }

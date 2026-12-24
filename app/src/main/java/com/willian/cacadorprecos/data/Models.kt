@@ -8,7 +8,7 @@ data class PricePoint(
     val url: String,
     /** Título do anúncio encontrado (para conferir se é o produto certo). */
     val title: String = "",
-    /** Como o anúncio foi confirmado: "link", "codigo", "pagina", "descricao" ou "parecido". */
+    /** Como o anúncio foi confirmado: "link", "manual", "codigo", "pagina", "descricao" ou "parecido". */
     val how: String = ""
 )
 

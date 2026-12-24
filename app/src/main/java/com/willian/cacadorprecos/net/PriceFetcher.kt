@@ -25,7 +25,7 @@ import java.io.IOException
  */
 object PriceFetcher {
 
-    /** [como] = "link", "codigo", "pagina", "descricao" ou "parecido". */
+    /** [como] = "link", "manual", "codigo", "pagina", "descricao" ou "parecido". */
     data class Quote(
         val store: String,
         val price: Double,
@@ -36,7 +36,7 @@ object PriceFetcher {
         val similar: Boolean get() = como == "parecido"
         /** Certeza de que é o produto: 3 = código ou link, 2 = descrição, 1 = parecido. */
         val certeza: Int get() = when (como) {
-            "link", "codigo", "pagina" -> 3
+            "link", "manual", "codigo", "pagina" -> 3
             "descricao" -> 2
             else -> 1
         }
@@ -303,7 +303,7 @@ object PriceFetcher {
         val id = if (store == "Mercado Livre") MercadoLivre.itemId(url) else null
         if (id != null) tentar { MercadoLivre.viaApi(id) }?.let { return it }
 
-        var falha: Exception? = null
+        val falhas = ArrayList<String>()
         for (naveg in listOf(false, true)) {
             try {
                 val pg = PriceParser.lerPagina(if (naveg) naveg(url) else Http.get(url), m)
@@ -317,10 +317,12 @@ object PriceFetcher {
                 return preco to pg.titulo
             } catch (e: Exception) {
                 if (e is CancellationException && e !is TimeoutCancellationException) throw e
-                falha = e
+                falhas.add(erro(e))
             }
         }
-        throw falha ?: IOException("Preço não encontrado na página")
+        // mostra o resultado das duas tentativas: ajuda a separar bloqueio, falta de rede e página diferente
+        val unicas = falhas.distinct()
+        throw IOException(if (unicas.size == 2) "direto: " + unicas[0] + " | navegador: " + unicas[1] else unicas.first())
     }
 
     // ---------- apoio ----------
@@ -360,10 +362,10 @@ object PriceFetcher {
 
     private fun erro(e: Exception): String {
         val m = when (e) {
-            is java.net.UnknownHostException -> "Sem internet ou endereço inexistente"
+            is java.net.UnknownHostException -> "Sem internet no momento da busca" + WebHtml.economia()
             is java.net.SocketTimeoutException -> "A loja demorou demais para responder"
             else -> e.message ?: e.javaClass.simpleName
         }
-        return if (m.length > 120) m.substring(0, 120) else m
+        return if (m.length > 220) m.substring(0, 220) else m
     }
 }

@@ -3,7 +3,9 @@ package com.willian.cacadorprecos.net
 import android.annotation.SuppressLint
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.webkit.CookieManager
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -28,6 +30,12 @@ object WebHtml {
     private const val INTERVALO_VERIFICACAO_MS = 700L
     private const val TEMPO_MINIMO_MS = 1_800L
     private const val ESTABILIDADE_NECESSARIA = 2
+
+    /** Com a economia de bateria, o Android corta a internet do app em segundo plano. */
+    fun economia(): String {
+        val pm = App.instance.getSystemService(PowerManager::class.java)
+        return if (pm != null && pm.isPowerSaveMode) ". A economia de bateria está ligada" else ""
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     suspend fun get(url: String): String = withTimeout(40_000) {
@@ -208,6 +216,19 @@ object WebHtml {
                             return esquema != "http" && esquema != "https"
                         }
 
+                        // A página nem abriu (sem rede, endereço errado...): não confundir com bloqueio da loja
+                        override fun onReceivedError(
+                            view: WebView,
+                            request: WebResourceRequest,
+                            error: WebResourceError
+                        ) {
+                            val esquema = request.url.scheme?.lowercase().orEmpty()
+                            if (request.isForMainFrame && esquema.startsWith("http")) {
+                                val motivo = "A página não abriu no celular (" + error.description + ")" + economia()
+                                main.post { concluir(erro = IOException(motivo)) }
+                            }
+                        }
+
                         override fun onPageStarted(
                             view: WebView,
                             url: String,
@@ -246,6 +267,8 @@ object WebHtml {
                         }
                     }
 
+                    // Sem tamanho definido, várias lojas não montam a parte do preço
+                    w.layout(0, 0, 1080, 2200)
                     w.loadUrl(url)
 
                 } catch (e: Exception) {
