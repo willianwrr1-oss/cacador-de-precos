@@ -75,7 +75,7 @@ fun AboutDialog(onClose: () -> Unit) {
                 Text("Proteção de dados", fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "O aplicativo não coleta nem envia dados pessoais. A internet é usada apenas para consultar o preço dos produtos que você cadastrou nas lojas. Produtos, histórico e preferências ficam somente neste aparelho.",
+                    "O aplicativo não coleta nem envia dados pessoais. A internet é usada apenas para consultar o preço dos produtos que você cadastrou nas lojas e para procurar versões novas do app no GitHub. Produtos, histórico e preferências ficam somente neste aparelho.",
                     fontSize = 14.sp, lineHeight = 21.sp, color = Pal.FlatFg
                 )
             }

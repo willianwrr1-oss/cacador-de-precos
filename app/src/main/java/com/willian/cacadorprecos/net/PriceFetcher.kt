@@ -2,672 +2,368 @@ package com.willian.cacadorprecos.net
 
 import com.willian.cacadorprecos.data.Product
 import com.willian.cacadorprecos.data.Settings
+import com.willian.cacadorprecos.data.StoreDef
 import com.willian.cacadorprecos.data.StoreStatus
 import com.willian.cacadorprecos.data.Stores
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.IOException
-import org.jsoup.Jsoup
-import org.jsoup.nodes.Document
 
-/** Busca preços por links cadastrados e por pesquisa nas lojas. */
+/**
+ * Busca os preços de um produto em três frentes: links cadastrados, busca nas lojas da lista
+ * e busca livre na web (só em grandes lojas). Todo anúncio passa pelo [Matcher].
+ */
 object PriceFetcher {
 
+    /** [como] = "link", "codigo", "pagina", "descricao" ou "parecido". */
     data class Quote(
         val store: String,
         val price: Double,
         val url: String,
         val title: String,
-        val similar: Boolean = false
-    )
+        val como: String
+    ) {
+        val similar: Boolean get() = como == "parecido"
+        /** Certeza de que é o produto: 3 = código ou link, 2 = descrição, 1 = parecido. */
+        val certeza: Int get() = when (como) {
+            "link", "codigo", "pagina" -> 3
+            "descricao" -> 2
+            else -> 1
+        }
+    }
 
     data class Result(
         val quotes: List<Quote>,
-        val status: Map<String, StoreStatus>
+        val status: Map<String, StoreStatus>,
+        val linkMsgs: Map<String, String> = emptyMap()
     )
 
-    suspend fun fetch(p: Product, s: Settings): Result =
-        withContext(Dispatchers.IO) {
+    /** Resultado de uma loja: as ofertas aceitas e o que mostrar na tela Fontes. */
+    private class Leitura(val quotes: List<Quote>, val status: StoreStatus)
 
-            val quotes = ArrayList<Quote>()
-            val status = HashMap<String, StoreStatus>()
+    private class Bloqueada : IOException("A loja bloqueou a leitura automática")
 
-            val now = System.currentTimeMillis()
-            val ref = p.history.lastOrNull()?.price
-            val comLink = HashSet<String>()
+    /** O navegador oculto é pesado: uma página por vez. */
+    private val navegador = Mutex()
 
-            // -------------------------------------------------
-            // FRENTE 1: LINKS CADASTRADOS
-            // -------------------------------------------------
+    suspend fun fetch(p: Product, s: Settings): Result = withContext(Dispatchers.IO) {
+        val m = Matcher(p.name, p.model, p.codes)
+        val status = HashMap<String, StoreStatus>()
+        val linkMsgs = HashMap<String, String>()
+        val quotes = ArrayList<Quote>()
+        val comLink = HashSet<String>()
 
-            if (p.searchRegistered) {
-
-                for (l in p.links) {
-
-                    if (l.store in s.disabledStores) continue
-
-                    comLink.add(l.store)
-
-                    try {
-
-                        val info = lerLink(l.store, l.url)
-
-                        if (info == null) {
-
-                            status[l.store] = StoreStatus(
-                                false,
-                                now,
-                                "Preço não encontrado na página"
-                            )
-
-                        } else {
-
-                            quotes.add(
-                                Quote(
-                                    l.store,
-                                    info.price,
-                                    l.url,
-                                    info.title
-                                )
-                            )
-
-                            status[l.store] = StoreStatus(
-                                true,
-                                now,
-                                "OK"
-                            )
-                        }
-
-                    } catch (e: Exception) {
-
-                        status[l.store] = StoreStatus(
-                            false,
-                            now,
-                            erro(e)
-                        )
-                    }
-
-                    delay(800)
+        // Frente 1: links cadastrados
+        if (p.searchRegistered) {
+            for (l in p.links) {
+                if (l.store in s.disabledStores) continue
+                comLink.add(l.store)
+                val now = System.currentTimeMillis()
+                try {
+                    val (preco, titulo) = lerLink(l.store, l.url, m)
+                    quotes.add(Quote(l.store, preco, l.url, titulo, "link"))
+                    if (status[l.store]?.ok != false) status[l.store] = StoreStatus(true, now, "OK")
+                    linkMsgs[l.url] = "ok"
+                } catch (e: Exception) {
+                    if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                    status[l.store] = StoreStatus(false, now, erro(e))
+                    linkMsgs[l.url] = "falhou: " + erro(e)
                 }
+                delay(400)
             }
-
-            // -------------------------------------------------
-            // FRENTE 2: BUSCA NAS LOJAS
-            // -------------------------------------------------
-
-            if (s.openSearch && p.searchOpen) {
-
-                for (st in Stores.ALL) {
-
-                    if (
-                        st.name in s.disabledStores ||
-                        st.name in comLink
-                    ) continue
-
-                    try {
-
-                        val url = Stores.searchUrl(
-                            st,
-                            s,
-                            p.searchQuery()
-                        )
-
-                        var html: String
-                        var usouWebView = false
-
-                        // Primeira tentativa: HTTP direto.
-                        try {
-
-                            html = Http.get(url)
-
-                        } catch (_: Exception) {
-
-                            // Segunda tentativa: navegador embutido.
-                            html = WebHtml.get(url)
-                            usouWebView = true
-                        }
-
-                        var todos = PriceParser
-                            .parseSearch(html, url, st)
-                            .filter { plausivel(it.price, ref) }
-
-                        // Se HTTP retornou HTML, mas não encontrou anúncios,
-                        // tenta novamente usando JavaScript no WebView.
-                        if (todos.isEmpty() && !usouWebView) {
-
-                            try {
-
-                                val htmlNavegador = WebHtml.get(url)
-
-                                if (htmlNavegador.isNotBlank()) {
-
-                                    val resultadosNavegador =
-                                        PriceParser
-                                            .parseSearch(
-                                                htmlNavegador,
-                                                url,
-                                                st
-                                            )
-                                            .filter {
-                                                plausivel(it.price, ref)
-                                            }
-
-                                    if (resultadosNavegador.isNotEmpty()) {
-
-                                        html = htmlNavegador
-                                        todos = resultadosNavegador
-                                    }
-                                }
-
-                            } catch (_: Exception) {
-                                // Mantém os resultados da tentativa HTTP.
-                            }
-                        }
-
-                        // 1. Modelo no título.
-                        var exatos = todos.filter {
-                            PriceParser.matches(
-                                p.name,
-                                p.model,
-                                it.title
-                            )
-                        }
-
-                        // 2. Modelo no texto do cartão.
-                        if (exatos.isEmpty()) {
-
-                            exatos = todos.filter {
-
-                                !PriceParser.rejected(
-                                    p.name,
-                                    p.model,
-                                    it.title
-                                ) &&
-                                PriceParser.hasModel(
-                                    p.model,
-                                    it.card
-                                ) &&
-                                PriceParser.descScore(
-                                    p.name,
-                                    p.model,
-                                    it.title
-                                ) >= 0.4
-                            }
-                        }
-
-                        // 3. Modelo na página individual do produto.
-                        if (exatos.isEmpty()) {
-
-                            val candidatos = todos
-                                .filter {
-                                    !PriceParser.rejected(
-                                        p.name,
-                                        p.model,
-                                        it.title
-                                    ) &&
-                                    it.url.startsWith("http") &&
-                                    it.url != url
-                                }
-                                .map {
-                                    it to PriceParser.descScore(
-                                        p.name,
-                                        p.model,
-                                        it.title
-                                    )
-                                }
-                                .filter {
-                                    it.second >= 0.5
-                                }
-                                .sortedByDescending {
-                                    it.second
-                                }
-                                .take(3)
-                                .map {
-                                    it.first
-                                }
-
-                            val conferidos =
-                                ArrayList<PriceParser.Hit>()
-
-                            for (c in candidatos) {
-
-                                if (paginaTemModelo(c.url, p.model)) {
-                                    conferidos.add(c)
-                                }
-
-                                delay(400)
-                            }
-
-                            exatos = conferidos
-                        }
-
-                        // Anúncios parecidos são mantidos separados.
-                        val parecidos =
-                            if (exatos.isEmpty() && p.allowSimilar) {
-
-                                todos.filter {
-                                    PriceParser.similar(
-                                        p.name,
-                                        it.title
-                                    )
-                                }
-
-                            } else {
-                                emptyList()
-                            }
-
-                        val best = exatos.minByOrNull { it.price }
-                        val similar = parecidos.minByOrNull { it.price }
-
-                        when {
-
-                            best != null -> {
-
-                                quotes.add(
-                                    Quote(
-                                        st.name,
-                                        best.price,
-                                        best.url,
-                                        best.title
-                                    )
-                                )
-
-                                status[st.name] = StoreStatus(
-                                    true,
-                                    now,
-                                    "OK"
-                                )
-                            }
-
-                            similar != null -> {
-
-                                quotes.add(
-                                    Quote(
-                                        st.name + " (similar)",
-                                        similar.price,
-                                        similar.url,
-                                        similar.title,
-                                        true
-                                    )
-                                )
-
-                                status[st.name] = StoreStatus(
-                                    true,
-                                    now,
-                                    "Só anúncio parecido, sem o modelo no título"
-                                )
-                            }
-
-                            todos.isEmpty() -> {
-
-                                val titulo = Jsoup
-                                    .parse(html)
-                                    .title()
-                                    .take(50)
-
-                                status[st.name] = StoreStatus(
-                                    false,
-                                    now,
-                                    "Nenhum anúncio lido na página \"$titulo\""
-                                )
-                            }
-
-                            else -> {
-
-                                status[st.name] = StoreStatus(
-                                    false,
-                                    now,
-                                    todos.size.toString() +
-                                        " anúncios, nenhum com o modelo " +
-                                        p.model +
-                                        ". Ex.: \"" +
-                                        todos.first().title.take(45) +
-                                        "\""
-                                )
-                            }
-                        }
-
-                    } catch (e: Exception) {
-
-                        status[st.name] = StoreStatus(
-                            false,
-                            now,
-                            erro(e)
-                        )
-                    }
-
-                    delay(800)
-                }
-            }
-
-            // -------------------------------------------------
-            // FILTRO FINAL DE PREÇOS
-            // -------------------------------------------------
-
-            val filtrados =
-                if (ref == null && quotes.size >= 3) {
-
-                    val ord = quotes
-                        .map { it.price }
-                        .sorted()
-
-                    val mediana = ord[ord.size / 2]
-
-                    quotes.filter {
-                        it.price >= mediana * 0.4
-                    }
-
-                } else {
-                    quotes
-                }
-
-            Result(filtrados, status)
         }
 
-    // ---------------------------------------------------------
-    // LEITURA DE LINK CADASTRADO
-    // ---------------------------------------------------------
+        // Frente 2: busca nas lojas da lista, três por vez
+        if (s.openSearch && p.searchOpen) {
+            val lojas = Stores.ALL.filter { !it.web && it.name !in s.disabledStores && it.name !in comLink }
+            val vagas = Semaphore(3)
+            coroutineScope {
+                lojas.map { st ->
+                    async { vagas.withPermit { st.name to protegido { buscarNaLoja(st, p, s, m) } } }
+                }.awaitAll()
+            }.forEach { (nome, r) ->
+                status[nome] = r.status
+                quotes.addAll(r.quotes)
+            }
 
-    private suspend fun lerLink(
-        store: String,
-        url: String
-    ): PriceParser.PageInfo? {
+            // Frente 3: busca livre, para as lojas que ainda não responderam
+            val web = Stores.ALL.firstOrNull { it.web && it.name !in s.disabledStores }
+            if (web != null) {
+                val jaTem = quotes.filter { it.certeza >= 2 }.map { it.store }.toSet() + comLink +
+                    p.links.map { Stores.nameFor(it.url) } + s.disabledStores
+                val r = protegido { buscaLivre(web, s, m, jaTem) }
+                status[web.name] = r.status
+                quotes.addAll(r.quotes)
+            }
+        }
+
+        val aceitos = quotes.filter { !it.similar || p.allowSimilar }
+        Result(semDestoantes(aceitos), status, linkMsgs)
+    }
+
+    private suspend fun protegido(bloco: suspend () -> Leitura): Leitura =
+        try {
+            bloco()
+        } catch (e: Exception) {
+            if (e is CancellationException && e !is TimeoutCancellationException) throw e
+            Leitura(emptyList(), StoreStatus(false, System.currentTimeMillis(), erro(e)))
+        }
+
+    // ---------- busca em uma loja ----------
+
+    private suspend fun buscarNaLoja(st: StoreDef, p: Product, s: Settings, m: Matcher): Leitura {
+        val vistos = LinkedHashMap<String, PriceParser.Hit>()
+        val quotes = ArrayList<Quote>()
+        var bloqueio = false
+        var ultimaFalha: Exception? = null
+
+        for (q in m.consultas()) {
+            val hits = try {
+                lerBusca(st, s, q)
+            } catch (e: Bloqueada) {
+                bloqueio = true
+                break // insistir em outra pesquisa não adianta
+            } catch (e: Exception) {
+                if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                ultimaFalha = e
+                continue
+            }
+            hits.forEach { vistos.putIfAbsent(it.url + "|" + it.title, it) }
+
+            val exatos = hits.filter { m.avaliar(it.title, it.card).nivel == Nivel.CODIGO }
+            menorConfiavel(exatos)?.let { quotes.add(Quote(st.name, it.price, it.url, it.title, "codigo")) }
+            if (quotes.isNotEmpty()) break
+            delay(400)
+        }
+
+        if (quotes.isEmpty() && vistos.isNotEmpty()) quotes.addAll(pelaDescricao(st, vistos.values.toList(), m))
+
+        val now = System.currentTimeMillis()
+        val melhor = quotes.maxOfOrNull { it.certeza } ?: 0
+        val st0 = when {
+            melhor == 3 -> StoreStatus(true, now, "OK")
+            melhor == 2 -> StoreStatus(true, now, "Pela descrição")
+            melhor == 1 && p.allowSimilar -> StoreStatus(true, now, "Só anúncio parecido")
+            vistos.isNotEmpty() -> {
+                val perto = vistos.values.maxByOrNull { m.nota(it.title) }!!
+                val motivo = m.avaliar(perto.title, perto.card).motivo.ifBlank { "código não confirmado" }
+                StoreStatus(false, now, vistos.size.toString() + " anúncios, nenhum é o produto. Mais próximo: \"" + perto.title.take(60) + "\" (" + motivo + ")")
+            }
+            bloqueio -> StoreStatus(false, now, "A loja bloqueou a leitura automática")
+            ultimaFalha != null -> StoreStatus(false, now, erro(ultimaFalha))
+            else -> StoreStatus(false, now, "A pesquisa não trouxe nenhum anúncio")
+        }
+        return Leitura(quotes, st0)
+    }
+
+    /**
+     * Nenhum título trouxe o código. Abre a página dos anúncios que mais batem com a descrição e
+     * procura o código na ficha técnica. Sem código em lugar nenhum, a descrição quase idêntica ainda vale.
+     */
+    private suspend fun pelaDescricao(st: StoreDef, hits: List<PriceParser.Hit>, m: Matcher): List<Quote> {
+        val cand = hits.map { it to m.avaliar(it.title, it.card) }
+            .filter { it.second.nivel != Nivel.NAO }
+            .sortedWith(compareBy<Pair<PriceParser.Hit, Avaliacao>> { it.second.nivel.ordinal }.thenByDescending { it.second.nota }.thenBy { it.first.price })
+        val confirmados = ArrayList<Quote>()
+        val porDescricao = ArrayList<PriceParser.Hit>()
+        val parecidos = ArrayList<PriceParser.Hit>()
+
+        cand.forEachIndexed { i, (h, a) ->
+            var veredito = Conferencia.INCONCLUSIVO
+            var preco = h.price
+            if (m.temCodigo && i < 4 && confirmados.isEmpty() && h.url.startsWith("http")) {
+                val pg = abrirProduto(h.url, m) { conferir(it, m) == Conferencia.INCONCLUSIVO }
+                if (pg != null) {
+                    veredito = conferir(pg, m)
+                    if (pg.indisponivel) veredito = Conferencia.OUTRO
+                    if (pg.preco != null) preco = pg.preco
+                }
+                delay(300)
+            }
+            when {
+                veredito == Conferencia.E_ELE -> confirmados.add(Quote(st.name, preco, h.url, h.title, "pagina"))
+                veredito == Conferencia.OUTRO -> Unit
+                a.nivel == Nivel.DESCRICAO -> porDescricao.add(h)
+                else -> parecidos.add(h)
+            }
+        }
+        if (confirmados.isNotEmpty()) return confirmados.take(1)
+        menorConfiavel(porDescricao)?.let { return listOf(Quote(st.name, it.price, it.url, it.title, "descricao")) }
+        menorConfiavel(parecidos)?.let { return listOf(Quote(st.name, it.price, it.url, it.title, "parecido")) }
+        return emptyList()
+    }
+
+    private suspend fun lerBusca(st: StoreDef, s: Settings, q: String): List<PriceParser.Hit> {
+        // Catálogo da própria loja em JSON, quando existe: traz referência, EAN e estoque
+        val api = st.apiUrl?.invoke(q)
+        if (api != null) {
+            val r = tentar { PriceParser.parseJson(Http.get(api), "https://" + st.host) }
+            if (!r.isNullOrEmpty()) return r
+        }
+        val url = Stores.searchUrl(st, s, q)
+        var falha: Exception? = null
+        try {
+            val html = Http.get(url)
+            val r = PriceParser.parseSearch(html, url, st)
+            if (r.isNotEmpty()) return r
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            falha = e
+        }
+        // sem anúncios ou com erro: a página pode ser montada por JavaScript
+        val html = try {
+            naveg(url)
+        } catch (e: IOException) {
+            throw falha ?: e
+        }
+        val r = PriceParser.parseSearch(html, url, st)
+        if (r.isEmpty() && PriceParser.ehBloqueio(html)) throw Bloqueada()
+        return r
+    }
+
+    // ---------- busca livre ----------
+
+    /** Pesquisa na web e abre só páginas de grandes lojas (lista em [Stores.CONFIAVEIS]). */
+    private suspend fun buscaLivre(st: StoreDef, s: Settings, m: Matcher, jaTem: Set<String>): Leitura {
+        val links = LinkedHashMap<String, String>() // loja -> endereço
+        for (q in m.consultas().take(2)) {
+            val url = Stores.searchUrl(st, s, "$q preço comprar")
+            var achados = tentar { WebSearch.links(Http.get(url), url) } ?: emptyList()
+            if (achados.isEmpty()) achados = tentar { val u = WebSearch.reserva("$q preço comprar"); WebSearch.links(naveg(u), u) } ?: emptyList()
+            for (u in achados) {
+                val loja = Stores.confiavel(u) ?: continue
+                if (loja !in jaTem) links.putIfAbsent(loja, u)
+            }
+            if (links.size >= 6) break
+            delay(500)
+        }
+        val quotes = ArrayList<Quote>()
+        for ((loja, u) in links.entries.take(7)) {
+            val pg = abrirProduto(u, m) { it.preco == null } ?: continue
+            val preco = pg.preco ?: continue
+            if (pg.indisponivel) continue
+            val a = m.avaliar(pg.titulo)
+            val como = when {
+                conferir(pg, m) == Conferencia.OUTRO -> null
+                a.nivel == Nivel.CODIGO -> "codigo"
+                conferir(pg, m) == Conferencia.E_ELE && a.nivel != Nivel.NAO -> "pagina"
+                a.nivel == Nivel.DESCRICAO -> "descricao"
+                a.nivel == Nivel.PARECIDO -> "parecido"
+                else -> null
+            } ?: continue
+            quotes.add(Quote(loja, preco, u, pg.titulo, como))
+            delay(300)
+        }
+        val now = System.currentTimeMillis()
+        val bons = quotes.count { !it.similar }
+        return Leitura(
+            quotes,
+            when {
+                bons > 0 -> StoreStatus(true, now, "OK")
+                links.isEmpty() -> StoreStatus(false, now, "Nenhuma página nova de grande loja encontrada")
+                else -> StoreStatus(false, now, links.size.toString() + " páginas abertas, nenhuma confirmada com preço")
+            }
+        )
+    }
+
+    // ---------- páginas de produto ----------
+
+    private enum class Conferencia { E_ELE, OUTRO, INCONCLUSIVO }
+
+    /** O código aparece no título, na ficha técnica ou nos códigos da página? */
+    private fun conferir(pg: PriceParser.Pagina, m: Matcher): Conferencia {
+        if (!m.temCodigo) return Conferencia.INCONCLUSIVO
+        // o campo "Modelo" da ficha manda: se for de outro produto, a citação do código não conta
+        if (pg.modelos.any { m.temCodigoEm(it) } || m.temCodigoEm(pg.titulo)) return Conferencia.E_ELE
+        if (pg.modelos.any { m.outroCodigoEm(it) != null }) return Conferencia.OUTRO
+        if (m.outroCodigoEm(pg.titulo) != null) return Conferencia.OUTRO
+        return if (m.temCodigoEm(pg.identificacao)) Conferencia.E_ELE else Conferencia.INCONCLUSIVO
+    }
+
+    /** Abre a página direto; se [insistir] disser que faltou algo, abre no navegador oculto. */
+    private suspend fun abrirProduto(url: String, m: Matcher, insistir: (PriceParser.Pagina) -> Boolean): PriceParser.Pagina? {
+        val direta = tentar { PriceParser.lerPagina(Http.get(url), m) }
+        if (direta != null && !direta.bloqueada && !insistir(direta)) return direta
+        val naveg = tentar { PriceParser.lerPagina(naveg(url), m) }
+        return listOfNotNull(naveg, direta).firstOrNull { !it.bloqueada }
+    }
+
+    /** Lê um link cadastrado. No Mercado Livre tenta primeiro a API pública do anúncio, depois a página. */
+    private suspend fun lerLink(store: String, url: String, m: Matcher): Pair<Double, String> {
+        val id = if (store == "Mercado Livre") MercadoLivre.itemId(url) else null
+        if (id != null) tentar { MercadoLivre.viaApi(id) }?.let { return it }
 
         var falha: Exception? = null
-
-        val id =
-            if (store == "Mercado Livre") {
-                MercadoLivre.itemId(url)
-            } else {
-                null
-            }
-
-        // API pública do Mercado Livre.
-        if (id != null) {
-
+        for (naveg in listOf(false, true)) {
             try {
-
-                val r = MercadoLivre.viaApi(id)
-
-                if (r != null) return r
-
+                val pg = PriceParser.lerPagina(if (naveg) naveg(url) else Http.get(url), m)
+                if (pg.bloqueada) throw Bloqueada()
+                if (pg.indisponivel) throw IOException("Produto indisponível nesta loja")
+                val preco = pg.preco ?: throw IOException("Preço não encontrado. Página aberta: \"" + pg.titulo.take(50) + "\"")
+                // link que redirecionou para a página inicial, uma categoria ou outro item
+                if (pg.titulo.isNotBlank() && !m.temCodigoEm(pg.identificacao) && m.nota(pg.titulo) < 0.3) {
+                    throw IOException("O link abriu outro produto: \"" + pg.titulo.take(50) + "\"")
+                }
+                return preco to pg.titulo
             } catch (e: Exception) {
-
+                if (e is CancellationException && e !is TimeoutCancellationException) throw e
                 falha = e
             }
         }
-
-        val paginas = ArrayList<String>()
-
-        paginas.add(url)
-
-        if (id != null) {
-            paginas.add(
-                "https://produto.mercadolivre.com.br/MLB-$id"
-            )
-        }
-
-        for (u in paginas) {
-
-            // Primeira tentativa: HTTP.
-            try {
-
-                val html = Http.get(u)
-
-                val r = PriceParser.fromProductPage(html)
-
-                if (r != null) return r
-
-            } catch (e: Exception) {
-
-                falha = e
-            }
-
-            // Segunda tentativa: WebView.
-            try {
-
-                val html = WebHtml.get(u)
-
-                val r = PriceParser.fromProductPage(html)
-
-                if (r != null) return r
-
-                val doc = Jsoup.parse(html)
-
-                val titulo = doc.title().take(60)
-
-                val aberta = Regex(
-                    """<!--URL:(.*?)-->"""
-                )
-                    .find(html)
-                    ?.groupValues
-                    ?.get(1)
-                    ?.take(70)
-                    ?: ""
-
-                falha = IOException(
-                    "Preço não encontrado. Página aberta: " +
-                        "\"$titulo\" $aberta"
-                )
-
-            } catch (e: Exception) {
-
-                falha = e
-            }
-        }
-
-        if (falha != null) throw falha
-
-        return null
+        throw falha ?: IOException("Preço não encontrado na página")
     }
 
-    // ---------------------------------------------------------
-    // VERIFICAÇÃO DO MODELO NA PÁGINA DO PRODUTO
-    // ---------------------------------------------------------
+    // ---------- apoio ----------
 
-    private suspend fun paginaTemModelo(
-        url: String,
-        model: String
-    ): Boolean {
-
-        // Primeiro verifica o HTML direto.
-        val htmlHttp = try {
-            Http.get(url)
-        } catch (_: Exception) {
-            null
-        }
-
-        if (
-            !htmlHttp.isNullOrBlank() &&
-            conteudoTemModelo(htmlHttp, model)
-        ) {
-            return true
-        }
-
-        // Se o HTTP não trouxe o modelo, tenta a página renderizada.
-        val htmlNavegador = try {
+    private suspend fun naveg(url: String): String = navegador.withLock {
+        try {
             WebHtml.get(url)
-        } catch (_: Exception) {
+        } catch (e: TimeoutCancellationException) {
+            throw IOException("A página demorou demais para abrir")
+        }
+    }
+
+    private suspend fun <T> tentar(bloco: suspend () -> T): T? =
+        try {
+            bloco()
+        } catch (e: Exception) {
+            if (e is CancellationException && e !is TimeoutCancellationException) throw e
             null
         }
 
-        if (htmlNavegador.isNullOrBlank()) {
-            return false
-        }
-
-        return conteudoTemModelo(htmlNavegador, model)
+    /** Menor preço, sem contar os que destoam muito dos outros (anúncio de peça ou isca). */
+    private fun menorConfiavel(hits: List<PriceParser.Hit>): PriceParser.Hit? {
+        if (hits.isEmpty()) return null
+        val med = mediana(hits.map { it.price })
+        return hits.filter { hits.size < 3 || it.price >= med * 0.45 }.minByOrNull { it.price }
     }
 
-    /**
-     * Analisa somente o conteúdo principal do produto.
-     * Não utiliza texto de produtos relacionados, recomendações ou vitrines.
-     */
-    private fun conteudoTemModelo(
-        html: String,
-        model: String
-    ): Boolean {
-
-        return try {
-
-            val doc = Jsoup.parse(html)
-
-            val partes = ArrayList<String>()
-
-            // Metadados descritivos da página.
-            doc.select(
-                "meta[name=description], " +
-                    "meta[property=og:description], " +
-                    "meta[name=twitter:description]"
-            ).forEach {
-
-                partes.add(it.attr("content"))
-            }
-
-            // Título principal.
-            partes.add(doc.select("h1").text())
-
-            // Remove áreas que não representam o produto principal.
-            doc.select(
-                "script, style, noscript, nav, footer, header, aside, " +
-                    "[class*=related], [class*=Related], " +
-                    "[class*=carousel], [class*=Carousel], " +
-                    "[class*=recommend], [class*=Recommend], " +
-                    "[class*=shelf], [class*=Shelf], " +
-                    "[id*=related], [id*=Related], " +
-                    "[id*=recommend], [id*=Recommend], " +
-                    "[id*=carousel], [id*=Carousel]"
-            ).remove()
-
-            // Descrição principal.
-            val seletoresDescricao = listOf(
-                "main",
-                "[role=main]",
-                "#description",
-                "#descricao",
-                "[id*=description]",
-                "[id*=Description]",
-                "[id*=descricao]",
-                "[class*=description]",
-                "[class*=Description]",
-                "[class*=descricao]",
-                "[class*=Descricao]",
-                "[itemprop=description]"
-            )
-
-            for (seletor in seletoresDescricao) {
-
-                doc.select(seletor).forEach { elemento ->
-
-                    if (!estaEmAreaRelacionada(elemento)) {
-                        partes.add(elemento.text())
-                    }
-                }
-            }
-
-            // Ficha técnica e características.
-            val seletoresTecnicos = listOf(
-                "table",
-                "dl",
-                "[class*=spec]",
-                "[class*=Spec]",
-                "[class*=ficha]",
-                "[class*=Ficha]",
-                "[class*=caracter]",
-                "[class*=Caracter]",
-                "[class*=tecnic]",
-                "[class*=Tecnic]",
-                "[class*=attribute]",
-                "[class*=Attribute]",
-                "[id*=spec]",
-                "[id*=Spec]",
-                "[id*=detail]",
-                "[id*=Detail]",
-                "[id*=caracter]",
-                "[id*=Caracter]"
-            )
-
-            for (seletor in seletoresTecnicos) {
-
-                doc.select(seletor).forEach { elemento ->
-
-                    if (!estaEmAreaRelacionada(elemento)) {
-                        partes.add(elemento.text())
-                    }
-                }
-            }
-
-            val textoProduto = partes
-                .filter { it.isNotBlank() }
-                .distinct()
-                .joinToString(" ")
-
-            PriceParser.hasModel(
-                model,
-                textoProduto
-            )
-
-        } catch (_: Exception) {
-
-            false
-        }
+    /** Entre lojas, descarta preço muito abaixo dos demais; link cadastrado sempre fica. */
+    private fun semDestoantes(qs: List<Quote>): List<Quote> {
+        if (qs.size < 3) return qs
+        val firmes = qs.filter { it.certeza == 3 }.ifEmpty { qs }
+        val med = mediana(firmes.map { it.price })
+        return qs.filter { it.como == "link" || it.price >= med * 0.4 }
     }
 
-    /**
-     * Proteção adicional contra elementos dentro de vitrines relacionadas.
-     */
-    private fun estaEmAreaRelacionada(
-        elemento: org.jsoup.nodes.Element
-    ): Boolean {
-
-        val termos = listOf(
-            "related",
-            "carousel",
-            "recommend",
-            "shelf",
-            "similar",
-            "upsell",
-            "cross-sell"
-        )
-
-        val elementos = listOf(elemento) + elemento.parents()
-
-        return elementos.any { el ->
-
-            val identificacao = (
-                el.className() + " " +
-                    el.id()
-                ).lowercase()
-
-            termos.any {
-                identificacao.contains(it)
-            }
-        }
-    }
-
-    // ---------------------------------------------------------
-    // VALIDAÇÃO DE PREÇOS
-    // ---------------------------------------------------------
-
-    private fun plausivel(
-        price: Double,
-        ref: Double?
-    ): Boolean {
-
-        if (ref == null) return true
-
-        return price >= ref * 0.4 &&
-            price <= ref * 2.5
-    }
+    private fun mediana(v: List<Double>): Double = v.sorted()[v.size / 2]
 
     private fun erro(e: Exception): String {
-
-        val m = e.message ?: e.javaClass.simpleName
-
-        return if (m.length > 80) {
-            m.substring(0, 80)
-        } else {
-            m
+        val m = when (e) {
+            is java.net.UnknownHostException -> "Sem internet ou endereço inexistente"
+            is java.net.SocketTimeoutException -> "A loja demorou demais para responder"
+            else -> e.message ?: e.javaClass.simpleName
         }
+        return if (m.length > 120) m.substring(0, 120) else m
     }
 }

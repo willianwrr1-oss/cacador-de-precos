@@ -109,16 +109,17 @@ object Repo {
     }
 
     private fun pointToJson(p: PricePoint): JSONObject =
-        JSONObject().put("t", p.time).put("p", p.price).put("s", p.store).put("u", p.url).put("n", p.title)
+        JSONObject().put("t", p.time).put("p", p.price).put("s", p.store).put("u", p.url).put("n", p.title).put("w", p.how)
 
     private fun pointFromJson(o: JSONObject): PricePoint =
-        PricePoint(o.optLong("t"), o.optDouble("p"), o.optString("s"), o.optString("u"), o.optString("n"))
+        PricePoint(o.optLong("t"), o.optDouble("p"), o.optString("s"), o.optString("u"), o.optString("n"), o.optString("w"))
 
     private fun productToJson(p: Product): JSONObject {
         val o = JSONObject()
         o.put("id", p.id)
         o.put("name", p.name)
         o.put("model", p.model)
+        o.put("codes", p.codes)
         o.put("keep", p.keepDays)
         o.put("cat", p.category)
         if (p.targetPrice != null) o.put("target", p.targetPrice)
@@ -127,6 +128,7 @@ object Repo {
         o.put("reg", p.searchRegistered)
         o.put("open", p.searchOpen)
         o.put("similar", p.allowSimilar)
+        o.put("lmsg", JSONObject().also { j -> p.linkMsgs.forEach { (k, v) -> j.put(k, v) } })
         o.put("paused", p.paused)
         o.put("links", JSONArray().also { a ->
             p.links.forEach { a.put(JSONObject().put("s", it.store).put("u", it.url)) }
@@ -144,6 +146,7 @@ object Repo {
         id = o.optString("id"),
         name = o.optString("name"),
         model = o.optString("model"),
+        codes = o.optString("codes"),
         keepDays = o.optInt("keep", 30),
         category = o.optString("cat"),
         targetPrice = o.dbl("target"),
@@ -152,6 +155,12 @@ object Repo {
         searchRegistered = o.optBoolean("reg", true),
         searchOpen = o.optBoolean("open", true),
         allowSimilar = o.optBoolean("similar", false),
+        linkMsgs = o.optJSONObject("lmsg")?.let { j ->
+            val m = HashMap<String, String>()
+            val ks = j.keys()
+            while (ks.hasNext()) { val k = ks.next(); m[k] = j.optString(k) }
+            m
+        } ?: emptyMap(),
         paused = o.optBoolean("paused", false),
         links = o.optJSONArray("links").objs { ProductLink(it.optString("s"), it.optString("u")) },
         history = o.optJSONArray("hist").objs { pointFromJson(it) },

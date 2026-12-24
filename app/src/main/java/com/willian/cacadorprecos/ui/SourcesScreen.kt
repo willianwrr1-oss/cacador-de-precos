@@ -59,11 +59,11 @@ fun SourcesScreen(state: AppState) {
                     val nLinks = state.products.count { p -> p.links.any { it.store == st.name } }
                     val lida = state.status[st.name]
                     val nota = buildString {
-                        append(if (nLinks > 0) nLinks.toString() + (if (nLinks == 1) " produto com link" else " produtos com link") else "Só busca aberta")
+                        append(if (nLinks > 0) nLinks.toString() + (if (nLinks == 1) " produto com link" else " produtos com link") else if (st.web) "Grandes lojas fora da lista" else "Só busca aberta")
                         append(" · ")
                         if (!ligada) append("pausada")
                         else if (lida == null) append("ainda sem leitura")
-                        else if (lida.ok) append("lida em " + Fmt.time(lida.time))
+                        else if (lida.ok) append("lida em " + Fmt.time(lida.time) + if (lida.message != "OK") " (" + lida.message.lowercase() + ")" else "")
                         else append("falhou: " + lida.message)
                     }
                     Row(
@@ -120,13 +120,13 @@ fun SourcesScreen(state: AppState) {
             AppCard {
                 SwitchRow(
                     "Pesquisar além dos links cadastrados",
-                    "Procura o mesmo produto nas lojas ligadas acima.",
+                    "Procura o mesmo produto nas lojas ligadas acima e na busca livre.",
                     s.openSearch,
                     { on -> Repo.setSettings { it.copy(openSearch = on) } }
                 )
                 Spacer(Modifier.size(8.dp))
                 Text(
-                    "Só as lojas da lista são consultadas. Resultados de sites fora dela são ignorados, e preços muito diferentes do histórico do produto são descartados.",
+                    "A busca livre pesquisa na web e abre só páginas de uma lista fixa de grandes lojas (Leroy Merlin, Carrefour, Ponto, Extra, Pichau, Drogasil e outras). Sites desconhecidos nunca são abertos.",
                     fontSize = 12.sp, color = Pal.Muted, lineHeight = 18.sp
                 )
             }

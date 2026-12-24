@@ -1,0 +1,13 @@
+## 1.9.0 - 24/12/2026
+- Pesquisa de preços refeita: o app reconhece o código do produto mesmo escrito com espaço, hífen ou sufixo, no título, nos dados do anúncio e na ficha técnica
+- Quando a loja não informa o código, a descrição quase idêntica também vale (mesma marca, capacidade, tamanho, memória, voltagem e versão)
+- Descarta acessórios, peças, kits com várias unidades, usados e outras versões do produto
+- Preço lido é o à vista: parcela, preço riscado, frete, cupom e cashback não contam
+- Busca livre na web, só em grandes lojas, além das lojas da lista
+- Novo campo para EAN, referência e outros códigos; o modelo passou a ser opcional
+- Cada preço mostra como foi confirmado, e cada link mostra o resultado da última leitura
+- Update em Ajustes: procura versão nova nas Releases do GitHub e instala por cima, mantendo os dados
+
+## 1.6.0 - 26/11/2026
+- Vários links por produto
+- Busca mais rigorosa pelo modelo

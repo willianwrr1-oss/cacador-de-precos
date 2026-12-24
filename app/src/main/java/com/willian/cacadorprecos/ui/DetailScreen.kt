@@ -69,6 +69,7 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit) {
     var confirmarLimpar by remember { mutableStateOf(false) }
     var descEd by remember(id) { mutableStateOf(p.name) }
     var modEd by remember(id) { mutableStateOf(p.model) }
+    var codEd by remember(id) { mutableStateOf(p.codes) }
     var catEd by remember(id) { mutableStateOf(p.category) }
     var alvoEd by remember(id) {
         mutableStateOf(p.targetPrice?.let { String.format(java.util.Locale("pt", "BR"), "%.2f", it) } ?: "")
@@ -181,6 +182,13 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit) {
                                 if (o.title.isNotBlank()) {
                                     Text(o.title, fontSize = 11.sp, color = Pal.Muted, lineHeight = 15.sp, maxLines = 2)
                                 }
+                                val conf = confirmacao(o.how)
+                                if (conf != null) {
+                                    Text(
+                                        conf, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                                        color = if (o.how == "descricao" || o.how == "parecido") Pal.UpFg else Pal.GoodFg
+                                    )
+                                }
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(Fmt.money(o.price), fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -196,9 +204,9 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit) {
                         Spacer(Modifier.height(10.dp))
                         Rule()
                     }
-                    if (ofertas.any { it.store.endsWith("(similar)") }) {
+                    if (ofertas.any { it.how == "parecido" || it.how == "descricao" }) {
                         Text(
-                            "\"similar\" = anúncio parecido, mas sem o modelo no título. Confira antes de comprar; ele não dispara alerta se houver preço confirmado.",
+                            "Em laranja: a loja não informa o código, e o anúncio foi aceito pela descrição. Confira antes de comprar.",
                             fontSize = 12.sp, color = Pal.Muted, lineHeight = 17.sp, modifier = Modifier.padding(top = 8.dp)
                         )
                     }
@@ -283,7 +291,7 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit) {
             AppCard {
                 Text("Editar produto", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
                 Text(
-                    "Descrição e modelo definem a busca. O modelo precisa aparecer no anúncio da loja.",
+                    "Descrição, modelo e códigos definem a busca. O código é procurado no anúncio e na ficha técnica da loja.",
                     fontSize = 12.sp, color = Pal.Muted, lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
                 )
                 OutlinedTextField(
@@ -295,7 +303,13 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit) {
                 OutlinedTextField(
                     value = modEd, onValueChange = { modEd = it },
                     modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), singleLine = true,
-                    label = { Text("Modelo") }
+                    label = { Text("Modelo (recomendado)") }
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = codEd, onValueChange = { codEd = it },
+                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), singleLine = true,
+                    label = { Text("EAN ou outros códigos, separados por vírgula") }
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
@@ -318,12 +332,12 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit) {
                         val d = descEd.trim()
                         val m = modEd.trim()
                         val alvo = if (alvoEd.isBlank()) null else PriceParser.parseMoney(alvoEd)
-                        if (d.isEmpty() || m.isEmpty()) {
-                            Toast.makeText(ctx, "Informe a descrição e o modelo", Toast.LENGTH_SHORT).show()
+                        if (d.isEmpty()) {
+                            Toast.makeText(ctx, "Informe a descrição do produto", Toast.LENGTH_SHORT).show()
                         } else if (alvoEd.isNotBlank() && alvo == null) {
                             Toast.makeText(ctx, "Preço-alvo inválido. Exemplo: 1.599,00", Toast.LENGTH_SHORT).show()
                         } else {
-                            Repo.editProduct(id) { it.copy(name = d, model = m, category = catEd.trim(), targetPrice = alvo) }
+                            Repo.editProduct(id) { it.copy(name = d, model = m, codes = codEd.trim(), category = catEd.trim(), targetPrice = alvo) }
                             Scheduler.runOne(ctx, id)
                             Toast.makeText(ctx, "Dados salvos. Buscando preços…", Toast.LENGTH_SHORT).show()
                         }
@@ -348,13 +362,13 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit) {
                 )
                 Rule()
                 SwitchRow(
-                    "Busca em grandes lojas", "Só varejistas de grande porte", p.searchOpen,
+                    "Busca em grandes lojas", "Lojas da aba Fontes e busca livre, só em grandes varejistas", p.searchOpen,
                     { v -> Repo.editProduct(id) { it.copy(searchOpen = v) } }
                 )
                 Rule()
                 SwitchRow(
                     "Aceitar anúncios parecidos",
-                    "Desligado: só vale anúncio com o modelo " + p.model + " no título",
+                    "Desligado: só vale anúncio com o código confirmado ou com a descrição quase idêntica. Parecidos não geram alerta.",
                     p.allowSimilar,
                     { v -> Repo.editProduct(id) { it.copy(allowSimilar = v) }; Scheduler.runOne(ctx, id) }
                 )
@@ -374,6 +388,18 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Text(l.store, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                             Text(l.url, fontSize = 11.sp, color = Pal.Muted, maxLines = 1)
+                            val oferta = p.offers.firstOrNull { it.url == l.url }
+                            val msg = p.linkMsgs[l.url]
+                            if (oferta != null) {
+                                Text(
+                                    Fmt.money(oferta.price) + " · lido em " + Fmt.time(oferta.time),
+                                    fontSize = 12.sp, color = Pal.GoodFg, fontWeight = FontWeight.SemiBold
+                                )
+                            } else if (msg != null && msg != "ok") {
+                                Text(msg, fontSize = 11.sp, color = Pal.UpFg, lineHeight = 15.sp, maxLines = 3)
+                            } else if (msg == null) {
+                                Text("ainda sem leitura", fontSize = 11.sp, color = Pal.Muted)
+                            }
                         }
                         TextButton(onClick = {
                             editando = l.url
@@ -557,6 +583,16 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit) {
             dismissButton = { TextButton(onClick = { confirmarRemover = false }) { Text("Cancelar") } }
         )
     }
+}
+
+/** Como o anúncio foi reconhecido, em palavras. */
+private fun confirmacao(how: String): String? = when (how) {
+    "link" -> "Link cadastrado"
+    "codigo" -> "Código confirmado no anúncio"
+    "pagina" -> "Código confirmado na ficha técnica"
+    "descricao" -> "Pela descrição, sem código"
+    "parecido" -> "Só parecido"
+    else -> null
 }
 
 @Composable

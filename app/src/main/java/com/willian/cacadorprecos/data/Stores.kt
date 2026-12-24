@@ -25,38 +25,51 @@ data class StoreDef(
     val itemSel: String = "",
     val titleSel: String = "",
     val priceSel: String = "",
-    val linkSel: String = ""
+    val linkSel: String = "",
+    /** Catálogo da loja em JSON, consultado antes da página (se não responder, usa a página). */
+    val apiUrl: ((String) -> String)? = null,
+    /** Busca livre: em vez de uma loja, é um buscador. */
+    val web: Boolean = false
 )
 
 object Stores {
+    const val BUSCA_LIVRE = "Busca livre (web)"
+
     val ALL: List<StoreDef> = listOf(
         StoreDef(
             "Amazon", "amazon.com.br",
             { q -> "https://www.amazon.com.br/s?k=" + Txt.enc(q) },
-            "div[data-component-type=s-search-result]", "h2", "span.a-price span.a-offscreen", "h2 a"
+            "div[data-component-type=s-search-result]", "h2", "span.a-price span.a-offscreen", "h2 a, a:has(h2)"
         ),
         StoreDef(
             "Mercado Livre", "mercadolivre.com.br",
             { q -> "https://lista.mercadolivre.com.br/" + Txt.slug(q) },
             "li.ui-search-layout__item, div.ui-search-result__wrapper",
-            "a.poly-component__title, h2.ui-search-item__title, h2",
+            "a.poly-component__title, .poly-component__title, h2.ui-search-item__title, h2, h3",
             ".poly-price__current .andes-money-amount__fraction, .andes-money-amount__fraction",
-            "a.poly-component__title, a.ui-search-link"
+            "a.poly-component__title, .poly-component__title a, a.ui-search-link"
         ),
         StoreDef(
             "Magazine Luiza", "magazineluiza.com.br",
             { q -> "https://www.magazineluiza.com.br/busca/" + Txt.enc(q).replace("+", "%20") + "/" },
             "li[data-testid=product-card-container], a[data-testid=product-card-container]",
-            "h2[data-testid=product-title]", "p[data-testid=price-value]", "a"
+            "[data-testid=product-title], h2", "p[data-testid=price-value]", "a"
         ),
         StoreDef(
             "KaBuM!", "kabum.com.br",
             { q -> "https://www.kabum.com.br/busca/" + Txt.slug(q) },
-            "article.productCard", "span.nameCard", "span.priceCard", "a.productLink"
+            "article.productCard", "span.nameCard, h2, h3", "span.priceCard", "a.productLink"
         ),
-        StoreDef("Americanas", "americanas.com.br", { q -> "https://www.americanas.com.br/busca/" + Txt.slug(q) }),
+        StoreDef(
+            "Americanas", "americanas.com.br", { q -> "https://www.americanas.com.br/busca/" + Txt.slug(q) },
+            apiUrl = { q -> vtex("www.americanas.com.br", q) }
+        ),
         StoreDef("Casas Bahia", "casasbahia.com.br", { q -> "https://www.casasbahia.com.br/" + Txt.slug(q) + "/b" }),
-        StoreDef("Fast Shop", "fastshop.com.br", { q -> "https://www.fastshop.com.br/web/s/" + Txt.enc(q) }),
+        StoreDef(
+            "Fast Shop", "fastshop.com.br",
+            { q -> "https://site.fastshop.com.br/" + Txt.enc(q).replace("+", "%20") + "?_q=" + Txt.enc(q) + "&map=ft" },
+            apiUrl = { q -> vtex("site.fastshop.com.br", q) }
+        ),
         // Comparadores de preço (reúnem ofertas de várias lojas; ajudam quando uma loja bloqueia o app)
         StoreDef(
             "Buscapé", "buscape.com.br",
@@ -73,8 +86,48 @@ object Stores {
             "[data-testid=\"product-card::name\"], h2",
             "[data-testid=\"product-card::price\"]",
             "a[href]"
-        )
+        ),
+        StoreDef(BUSCA_LIVRE, "duckduckgo.com", { q -> "https://html.duckduckgo.com/html/?kl=br-pt&q=" + Txt.enc(q) }, web = true)
     )
+
+    /** Grandes lojas aceitas na busca livre. Site fora desta lista nunca é aberto. */
+    val CONFIAVEIS: Map<String, String> = linkedMapOf(
+        "amazon.com.br" to "Amazon", "mercadolivre.com.br" to "Mercado Livre", "magazineluiza.com.br" to "Magazine Luiza",
+        "magalu.com" to "Magazine Luiza", "kabum.com.br" to "KaBuM!", "americanas.com.br" to "Americanas",
+        "casasbahia.com.br" to "Casas Bahia", "pontofrio.com.br" to "Ponto", "extra.com.br" to "Extra",
+        "fastshop.com.br" to "Fast Shop", "carrefour.com.br" to "Carrefour", "leroymerlin.com.br" to "Leroy Merlin",
+        "madeiramadeira.com.br" to "MadeiraMadeira", "havan.com.br" to "Havan", "colombo.com.br" to "Colombo",
+        "angeloni.com.br" to "Angeloni", "polishop.com.br" to "Polishop", "webcontinental.com.br" to "WebContinental",
+        "frigelar.com.br" to "Frigelar", "dufrio.com.br" to "Dufrio", "centralar.com.br" to "CentralAr",
+        "leveros.com.br" to "Leveros", "pichau.com.br" to "Pichau", "terabyteshop.com.br" to "Terabyte",
+        "drogaraia.com.br" to "Droga Raia", "drogasil.com.br" to "Drogasil", "paguemenos.com.br" to "Pague Menos",
+        "drogariaspacheco.com.br" to "Drogarias Pacheco", "drogariasaopaulo.com.br" to "Drogaria São Paulo",
+        "netshoes.com.br" to "Netshoes", "centauro.com.br" to "Centauro", "decathlon.com.br" to "Decathlon",
+        "dell.com" to "Dell", "lenovo.com" to "Lenovo", "samsung.com" to "Samsung", "lg.com" to "LG",
+        "electrolux.com.br" to "Electrolux", "brastemp.com.br" to "Brastemp", "consul.com.br" to "Consul",
+        "loja.philco.com.br" to "Philco", "philco.com.br" to "Philco", "mondial.com.br" to "Mondial",
+        "lojadomecanico.com.br" to "Loja do Mecânico", "petz.com.br" to "Petz", "cobasi.com.br" to "Cobasi"
+    )
+
+    /** Nome da grande loja dona do endereço, ou null se não for página de produto de loja aceita. */
+    fun confiavel(url: String): String? {
+        val u = try {
+            URI(url.trim())
+        } catch (e: Exception) {
+            return null
+        }
+        val host = u.host?.lowercase() ?: return null
+        val dono = CONFIAVEIS.entries.firstOrNull { host == it.key || host.endsWith("." + it.key) } ?: return null
+        val cam = (u.path ?: "").lowercase()
+        // site do fabricante: só a versão brasileira
+        if (!dono.key.endsWith(".br") && dono.key != "magalu.com" && !Regex("^/(br|pt-br|pt/br|br/pt)(/|$)").containsMatchIn(cam)) return null
+        if (cam.length < 6 || Regex("/(busca|search|s|blog|reviews?|lista|c|categoria|ajuda|noticias?)(/|$)").containsMatchIn(cam)) return null
+        if (host.startsWith("lista.") || host.startsWith("blog.")) return null
+        return dono.value
+    }
+
+    private fun vtex(host: String, q: String): String =
+        "https://" + host + "/api/catalog_system/pub/products/search?ft=" + Txt.enc(q).replace("+", "%20") + "&_from=0&_to=29"
 
     const val MARCA = "{busca}"
     private const val TOKEN = "zzbuscazz"
@@ -100,8 +153,9 @@ object Stores {
             ""
         }
         for (s in ALL) {
-            if (host == s.host || host.endsWith("." + s.host)) return s.name
+            if (!s.web && (host == s.host || host.endsWith("." + s.host))) return s.name
         }
+        CONFIAVEIS.entries.firstOrNull { host == it.key || host.endsWith("." + it.key) }?.let { return it.value }
         val limpo = host.removePrefix("www.")
         return if (limpo.isBlank()) "Loja" else limpo
     }

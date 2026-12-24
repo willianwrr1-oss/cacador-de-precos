@@ -7,7 +7,9 @@ data class PricePoint(
     val store: String,
     val url: String,
     /** Título do anúncio encontrado (para conferir se é o produto certo). */
-    val title: String = ""
+    val title: String = "",
+    /** Como o anúncio foi confirmado: "link", "codigo", "pagina", "descricao" ou "parecido". */
+    val how: String = ""
 )
 
 /** Link de uma loja para acompanhar um produto (fonte cadastrada). */
@@ -20,8 +22,10 @@ data class Product(
     val id: String,
     /** Descrição do produto (ex.: "Fone de ouvido sem fio Sony com cancelamento de ruído"). */
     val name: String,
-    /** Modelo exato (ex.: "WH-1000XM5"). Faz a busca ser precisa. */
+    /** Modelo exato (ex.: "WH-1000XM5"). Faz a busca ser precisa; pode ficar em branco. */
     val model: String = "",
+    /** Outros códigos aceitos (EAN, referência do fabricante, SKU), separados por vírgula. */
+    val codes: String = "",
     /** Por quantos dias as leituras ficam guardadas para comparação. */
     val keepDays: Int = 30,
     val category: String = "",
@@ -35,27 +39,19 @@ data class Product(
     val allowSimilar: Boolean = false,
     val paused: Boolean = false,
     val links: List<ProductLink> = emptyList(),
-    /** No máximo as 10 últimas leituras (a mais antiga primeiro). */
+    /** Leituras do período escolhido em [keepDays] (a mais antiga primeiro). */
     val history: List<PricePoint> = emptyList(),
-    /** Menor valor já verificado, guardado à parte das 10 últimas. */
+    /** Menor valor já verificado, guardado à parte. */
     val lowest: PricePoint? = null,
     val lastAlertPrice: Double? = null,
     val lastCheck: Long = 0L,
     val lastError: String? = null,
     /** Preços encontrados na última busca, um por loja, do menor para o maior. */
-    val offers: List<PricePoint> = emptyList()
+    val offers: List<PricePoint> = emptyList(),
+    /** Resultado da última leitura de cada link cadastrado (endereço -> mensagem). */
+    val linkMsgs: Map<String, String> = emptyMap()
 ) {
     val current: PricePoint? get() = history.lastOrNull()
-
-    /** Texto usado na busca das lojas: descrição curta + modelo. */
-    fun searchQuery(): String {
-        val desc = name.trim().split(Regex("\\s+")).filter { it.isNotBlank() }.take(6).joinToString(" ")
-        val m = model.trim()
-        if (m.isEmpty()) return desc
-        val descCompacta = Txt.norm(desc).replace(Regex("[^a-z0-9]"), "")
-        val modeloCompacto = Txt.norm(m).replace(Regex("[^a-z0-9]"), "")
-        return if (modeloCompacto.isNotEmpty() && descCompacta.contains(modeloCompacto)) desc else "$desc $m"
-    }
 
     /** Variação do último preço em relação ao preço anterior diferente. */
     val changePct: Double?

@@ -49,6 +49,7 @@ fun AddScreen(state: AppState, onClose: () -> Unit, onSaved: () -> Unit) {
     val ctx = LocalContext.current
     var nome by rememberSaveable { mutableStateOf("") }
     var modelo by rememberSaveable { mutableStateOf("") }
+    var codigos by rememberSaveable { mutableStateOf("") }
     var guardar by rememberSaveable { mutableStateOf(30) }
     var categoria by rememberSaveable { mutableStateOf("") }
     var link by rememberSaveable { mutableStateOf("") }
@@ -71,21 +72,28 @@ fun AddScreen(state: AppState, onClose: () -> Unit, onSaved: () -> Unit) {
         )
         Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                "A descrição e o modelo são o que deixa a busca precisa: o modelo precisa aparecer no anúncio da loja para o preço valer.",
+                "Com o modelo ou outro código, o app confirma o produto no anúncio ou na ficha técnica. Sem código, ele compara a descrição: informe tipo, marca e medida (BTU, litros, polegadas, GB).",
                 fontSize = 13.sp, color = Pal.FlatFg, lineHeight = 19.sp
             )
             OutlinedTextField(
                 value = nome, onValueChange = { nome = it; erro = null },
                 modifier = Modifier.fillMaxWidth(), shape = forma,
                 label = { Text("Descrição do produto") },
-                placeholder = { Text("Ex.: Fone de ouvido sem fio Sony com cancelamento de ruído") },
+                placeholder = { Text("Ex.: Ar-condicionado portátil LG Dual Inverter 14.000 BTU frio") },
                 minLines = 2, maxLines = 3
             )
             OutlinedTextField(
                 value = modelo, onValueChange = { modelo = it; erro = null },
                 modifier = Modifier.fillMaxWidth(), singleLine = true, shape = forma,
-                label = { Text("Modelo") },
-                placeholder = { Text("Ex.: WH-1000XM5") }
+                label = { Text("Modelo (recomendado)") },
+                placeholder = { Text("Ex.: LP1419IVSM") }
+            )
+            OutlinedTextField(
+                value = codigos, onValueChange = { codigos = it; erro = null },
+                modifier = Modifier.fillMaxWidth(), singleLine = true, shape = forma,
+                label = { Text("EAN ou outros códigos (opcional)") },
+                placeholder = { Text("Separe por vírgula") },
+                supportingText = { Text("Código de barras ou referência do fabricante, como aparece na ficha técnica.") }
             )
             OutlinedTextField(
                 value = categoria, onValueChange = { categoria = it },
@@ -124,7 +132,7 @@ fun AddScreen(state: AppState, onClose: () -> Unit, onSaved: () -> Unit) {
             AppCard(padding = 16.dp) {
                 SwitchRow("Fontes cadastradas", "Lê os links informados acima", reg, { reg = it })
                 Rule()
-                SwitchRow("Busca em grandes lojas", "Só varejistas de grande porte", aberta, { aberta = it })
+                SwitchRow("Busca em grandes lojas", "Lojas da aba Fontes e busca livre, só em grandes varejistas", aberta, { aberta = it })
             }
             val msg = erro
             if (msg != null) Text(msg, color = Pal.Danger, fontSize = 13.sp)
@@ -142,8 +150,8 @@ fun AddScreen(state: AppState, onClose: () -> Unit, onSaved: () -> Unit) {
                         val a = if (alvo.isBlank()) null else PriceParser.parseMoney(alvo)
                         if (n.isEmpty()) {
                             erro = "Informe a descrição do produto."
-                        } else if (m.isEmpty()) {
-                            erro = "Informe o modelo do produto. Ele garante que a busca ache o item certo."
+                        } else if (m.isEmpty() && codigos.isBlank() && lista.isEmpty() && n.split(Regex("\\s+")).size < 3) {
+                            erro = "Sem modelo, descreva melhor: tipo, marca e medida do produto."
                         } else if (lista.any { !(it.startsWith("http://") || it.startsWith("https://")) }) {
                             erro = "Cada link precisa começar com https:// (um por linha)"
                         } else if (alvo.isNotBlank() && a == null) {
@@ -153,6 +161,7 @@ fun AddScreen(state: AppState, onClose: () -> Unit, onSaved: () -> Unit) {
                                 id = Repo.newId(),
                                 name = n,
                                 model = m,
+                                codes = codigos.trim(),
                                 keepDays = guardar,
                                 category = categoria.trim(),
                                 targetPrice = a,

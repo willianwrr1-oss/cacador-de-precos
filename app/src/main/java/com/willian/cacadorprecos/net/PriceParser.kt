@@ -10,12 +10,23 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URL
 
-/** Leitura de preços a partir do HTML das lojas. */
+/** Leitura de preços e de dados do produto a partir das páginas das lojas. */
 object PriceParser {
 
-    data class PageInfo(val title: String, val price: Double)
-    /** [card] = todo o texto do cartão do anúncio (o modelo às vezes está fora do título). */
+    /** Anúncio lido em uma página de busca. [card] = todo o texto do anúncio, com referências e EAN. */
     data class Hit(val title: String, val price: Double, val url: String, val card: String = "")
+
+    /** Dados lidos na página de um produto. */
+    data class Pagina(
+        val titulo: String,
+        val preco: Double?,
+        /** Título, ficha técnica, descrição e códigos do produto principal (sem produtos relacionados). */
+        val identificacao: String,
+        /** Valores dos campos "Modelo", "Referência" e afins. */
+        val modelos: List<String>,
+        val indisponivel: Boolean,
+        val bloqueada: Boolean
+    )
 
     // ---------- valores ----------
 
@@ -38,24 +49,62 @@ object PriceParser {
         return if (v > 0.0) v else null
     }
 
-    // ---------- JSON-LD ----------
+    private val RE_REAIS = Regex("""r\$\s*(\d{1,3}(?:\.\d{3})+(?:\s*,\s*\d{2})?|\d+(?:\s*,\s*\d{2})?)""")
 
-    private fun typeIs(o: JSONObject, t: String): Boolean {
-        val ty = o.opt("@type")
-        if (ty is String) return ty.equals(t, ignoreCase = true)
-        if (ty is JSONArray) {
-            for (i in 0 until ty.length()) if (ty.optString(i).equals(t, ignoreCase = true)) return true
+    /**
+     * Preço à vista em um texto de anúncio. Ignora parcela ("10x de R$ 219,90"), preço riscado
+     * ("de R$ 2.999 por"), frete, cupom, cashback e desconto; entre os que sobram fica com o menor.
+     */
+    fun precoAVista(texto: String): Double? {
+        val t = Txt.norm(texto).replace('\u00a0', ' ')
+        val bons = ArrayList<Double>()
+        val riscados = ArrayList<Double>()
+        for (m in RE_REAIS.findAll(t)) {
+            val v = parseMoney(m.groupValues[1].replace(" ", "")) ?: continue
+            val antes = t.substring((m.range.first - 28).coerceAtLeast(0), m.range.first)
+            val depois = t.substring(m.range.last + 1, (m.range.last + 26).coerceAtMost(t.length))
+            if (Regex("""\d+\s*x\s*(de|sem juros( de)?|iguais de)?\s*$""").containsMatchIn(antes)) continue
+            if (Regex("""(parcelas?( de)?|frete( de)?|entrega( por)?|cupom( de)?|economize|economia de|desconto de|ganhe|cashback( de)?|acima de|a partir de r\$ [\d.,]+ em)\s*$""").containsMatchIn(antes)) continue
+            if (Regex("""^\s*(/\s*mes|por mes|de volta|de cashback|de desconto|off\b|em cupom|de frete)""").containsMatchIn(depois)) continue
+            if (Regex("""\b(de|era|antes)\s*:?\s*$""").containsMatchIn(antes) && Regex("""^.{0,12}?\b(por|agora)\b|^\s*r\$""").containsMatchIn(depois)) {
+                riscados.add(v)
+                continue
+            }
+            bons.add(v)
         }
-        return false
+        val usar = bons.ifEmpty { riscados }
+        if (usar.isEmpty()) return null
+        val maior = usar.max()
+        return usar.filter { it >= maior * 0.4 }.min()
     }
 
-    private fun collectProducts(node: Any?, out: MutableList<JSONObject>) {
+    // ---------- JSON-LD ----------
+
+    /** Texto do campo; no Android, optString devolveria a palavra "null" quando o valor é nulo. */
+    private fun JSONObject.txt(k: String): String = if (isNull(k)) "" else optString(k)
+
+    private fun typeIs(o: JSONObject, vararg t: String): Boolean {
+        val ty = o.opt("@type")
+        val nomes = when (ty) {
+            is String -> listOf(ty)
+            is JSONArray -> (0 until ty.length()).map { ty.optString(it) }
+            else -> emptyList()
+        }
+        return nomes.any { n -> t.any { n.substringAfterLast('/').equals(it, ignoreCase = true) } }
+    }
+
+    private fun collectProducts(node: Any?, out: MutableList<JSONObject>, prof: Int = 0) {
+        if (prof > 12) return
         if (node is JSONObject) {
-            if (typeIs(node, "Product")) out.add(node)
+            if (typeIs(node, "Product", "ProductGroup")) out.add(node)
             val keys = node.keys()
-            while (keys.hasNext()) collectProducts(node.opt(keys.next()), out)
+            while (keys.hasNext()) {
+                val k = keys.next()
+                if (k == "isRelatedTo" || k == "isSimilarTo") continue
+                collectProducts(node.opt(k), out, prof + 1)
+            }
         } else if (node is JSONArray) {
-            for (i in 0 until node.length()) collectProducts(node.opt(i), out)
+            for (i in 0 until node.length()) collectProducts(node.opt(i), out, prof + 1)
         }
     }
 
@@ -73,95 +122,274 @@ object PriceParser {
         return out
     }
 
+    /** Preço das ofertas; ignora oferta esgotada e em outra moeda. */
     private fun priceOf(offers: Any?): Double? {
         if (offers is JSONObject) {
+            val moeda = offers.txt("priceCurrency")
+            if (moeda.isNotBlank() && !moeda.equals("BRL", true) && moeda != "R$") return null
+            if (esgotada(offers)) return null
             for (k in listOf("price", "lowPrice")) {
                 if (offers.has(k)) {
                     val v = parseMoney(offers.opt(k)?.toString())
                     if (v != null) return v
                 }
             }
-            val spec = offers.optJSONObject("priceSpecification")
-            if (spec != null) {
-                val v = parseMoney(spec.opt("price")?.toString())
-                if (v != null) return v
+            val esp = offers.opt("priceSpecification")
+            val lista = when (esp) {
+                is JSONObject -> listOf(esp)
+                is JSONArray -> (0 until esp.length()).mapNotNull { esp.optJSONObject(it) }
+                else -> emptyList()
             }
+            lista.mapNotNull { parseMoney(it.opt("price")?.toString()) }.minOrNull()?.let { return it }
             if (offers.has("offers")) return priceOf(offers.opt("offers"))
         } else if (offers is JSONArray) {
-            var best: Double? = null
-            for (i in 0 until offers.length()) {
-                val v = priceOf(offers.opt(i))
-                if (v != null && (best == null || v < best)) best = v
-            }
-            return best
+            return (0 until offers.length()).mapNotNull { priceOf(offers.opt(it)) }.minOrNull()
         }
         return null
     }
 
+    private fun esgotada(o: JSONObject): Boolean =
+        Regex("OutOfStock|SoldOut|Discontinued", RegexOption.IGNORE_CASE).containsMatchIn(o.txt("availability"))
+
+    private fun todasEsgotadas(offers: Any?): Boolean = when (offers) {
+        is JSONObject -> esgotada(offers) || (!offers.has("availability") && offers.has("offers") && todasEsgotadas(offers.opt("offers")))
+        is JSONArray -> offers.length() > 0 && (0 until offers.length()).all { todasEsgotadas(offers.opt(it)) }
+        else -> false
+    }
+
+    private fun codigosLd(o: JSONObject): List<String> {
+        val out = ArrayList<String>()
+        for (k in listOf("sku", "mpn", "model", "gtin", "gtin8", "gtin12", "gtin13", "gtin14", "productID")) {
+            val v = o.opt(k)
+            if (v is JSONObject) out.add(v.txt("name")) else if (v != null && v != JSONObject.NULL) out.add(v.toString())
+        }
+        return out.filter { it.isNotBlank() }
+    }
+
+    // ---------- dados embutidos (JSON) ----------
+
+    private val K_NOME = listOf("productName", "name", "title", "productTitle", "nome", "shortName")
+    private val K_PRECO = listOf(
+        "bestPrice", "priceWithDiscount", "price_with_discount", "spotPrice", "salePrice", "finalPrice", "currentPrice",
+        "sellingPrice", "preco_desconto", "Price", "price", "lowPrice", "minPrice", "preco", "value"
+    )
+    private val K_CAIXA = listOf("price", "prices", "priceRange", "sellingPrice", "offers", "offer", "commertialOffer", "sellers", "items", "bestOffer", "priceInfo")
+    private val K_URL = listOf("url", "link", "permalink", "productUrl", "canonicalUrl", "href", "path", "linkText", "slug")
+
+    private fun valorDe(v: Any?): Double? = when (v) {
+        is Number -> v.toDouble().takeIf { it > 0 }
+        is String -> if (Regex("""^\s*(r\$)?\s*\d[\d.,]*\s*$""", RegexOption.IGNORE_CASE).matches(v)) parseMoney(v) else null
+        else -> null
+    }
+
+    private fun precoJson(o: JSONObject, prof: Int = 0): Double? {
+        val disp = o.opt("AvailableQuantity")
+        if (disp is Number && disp.toInt() == 0) return null
+        for (k in K_PRECO) {
+            if (k == "value" && prof == 0) continue
+            valorDe(o.opt(k))?.let { return it }
+        }
+        if (prof >= 4) return null
+        for (k in K_CAIXA) {
+            val c = o.opt(k)
+            if (c is JSONObject) precoJson(c, prof + 1)?.let { return it }
+            if (c is JSONArray) {
+                (0 until minOf(c.length(), 12)).mapNotNull { i -> c.optJSONObject(i)?.let { precoJson(it, prof + 1) } }
+                    .minOrNull()?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun textos(node: Any?, out: StringBuilder, prof: Int = 0) {
+        if (prof > 5 || out.length > 1500) return
+        when (node) {
+            is JSONObject -> { val ks = node.keys(); while (ks.hasNext()) textos(node.opt(ks.next()), out, prof + 1) }
+            is JSONArray -> for (i in 0 until minOf(node.length(), 10)) textos(node.opt(i), out, prof + 1)
+            is String -> if (node.length in 3..160 && !node.startsWith("http")) out.append(node).append(" | ")
+            is Number -> out.append(node.toString()).append(" | ")
+        }
+    }
+
+    private fun andar(node: Any?, baseUrl: String, out: MutableList<Hit>, prof: Int = 0) {
+        if (prof > 22 || out.size > 150) return
+        if (node is JSONObject) {
+            val nome = K_NOME.map { node.opt(it) }.firstOrNull { it is String && it.length >= 10 } as String?
+            val preco = if (nome != null) precoJson(node) else null
+            if (nome != null && preco != null) {
+                var u = K_URL.map { node.opt(it) }.firstOrNull { it is String && it.isNotBlank() } as String? ?: ""
+                if (u.isNotBlank() && !u.startsWith("http") && !u.startsWith("/")) {
+                    u = if (u.contains('/')) "/$u" else if (node.has("linkText")) "/$u/p" else ""
+                }
+                val sb = StringBuilder()
+                textos(node, sb)
+                out.add(Hit(nome, preco, if (u.isBlank()) baseUrl else absolute(baseUrl, u), sb.toString()))
+                return
+            }
+            val ks = node.keys()
+            while (ks.hasNext()) andar(node.opt(ks.next()), baseUrl, out, prof + 1)
+        } else if (node is JSONArray) {
+            for (i in 0 until node.length()) andar(node.opt(i), baseUrl, out, prof + 1)
+        }
+    }
+
+    /** Produtos guardados em JSON dentro da página (__NEXT_DATA__ e parecidos). */
+    private fun embutidos(doc: Document, baseUrl: String): List<Hit> {
+        val out = ArrayList<Hit>()
+        for (s in doc.select("script")) {
+            if (s.attr("type") == "application/ld+json") continue
+            val d = s.data().trim()
+            if (d.length < 40 || !d.contains("rice") && !d.contains("reco")) continue
+            val ini = when {
+                d.startsWith("{") || d.startsWith("[") -> 0
+                else -> Regex("""^(window\.|var |let |const )?[\w.\$\[\]"']+\s*=\s*(?=[\{\[])""").find(d)?.range?.last?.plus(1) ?: continue
+            }
+            try {
+                andar(JSONTokener(d.substring(ini)).nextValue(), baseUrl, out)
+            } catch (e: Exception) {
+                // não é JSON puro
+            } catch (e: StackOverflowError) {
+                // JSON profundo demais
+            }
+        }
+        return out
+    }
+
+    /** Resposta em JSON de uma API de catálogo da loja. */
+    fun parseJson(txt: String, baseUrl: String): List<Hit> {
+        val out = ArrayList<Hit>()
+        try {
+            andar(JSONTokener(txt).nextValue(), baseUrl, out)
+        } catch (e: Exception) {
+            return emptyList()
+        }
+        return out
+    }
+
     // ---------- página de um produto ----------
 
-    fun fromProductPage(html: String): PageInfo? {
+    private const val RELACIONADOS =
+        "[class*=related], [class*=Related], [class*=carousel], [class*=Carousel], [class*=recommend], [class*=Recommend], " +
+            "[class*=shelf], [class*=Shelf], [class*=upsell], [class*=similar], [class*=Similar], [class*=vitrine], " +
+            "[class*=breadcrumb], [class*=sponsored], [id*=related], [id*=Related], [id*=recommend], [id*=Recommend], " +
+            "[id*=carousel], [id*=sims-], [id*=similar], [data-testid*=related], [data-testid*=recommend], [data-testid*=carousel]"
+
+    private const val FICHA =
+        "table, dl, [class*=spec], [class*=Spec], [class*=ficha], [class*=Ficha], [class*=caracter], [class*=Caracter], " +
+            "[class*=tecnic], [class*=Tecnic], [class*=attribute], [class*=Attribute], [id*=spec], [id*=Spec], " +
+            "[id*=detailBullets], [id*=productDetails], [id*=caracter], [id*=Caracter], [data-testid*=spec]"
+
+    private const val DESCRICAO =
+        "#description, #descricao, [id*=description], [id*=Description], [id*=descricao], [class*=description], " +
+            "[class*=Description], [class*=descricao], [class*=Descricao], [itemprop=description], #feature-bullets, #productTitle"
+
+    private val BLOQUEIO = Regex(
+        "nao e possivel acessar|access denied|acesso negado|captcha|robot check|are you (a )?human|voce e humano|" +
+            "just a moment|verifique se voce|verificacao de seguranca|attention required|pardon our interruption|" +
+            "pagina da web nao disponivel|webpage not available|account-verification"
+    )
+
+    fun ehBloqueio(html: String): Boolean {
         val doc = Jsoup.parse(html)
-        val ogTitle = doc.selectFirst("meta[property=og:title]")?.attr("content").orEmpty()
-        val title = ogTitle.ifBlank { doc.title() }
+        val url = Regex("""<!--URL:(.*?)-->""").find(html)?.groupValues?.get(1).orEmpty()
+        if (BLOQUEIO.containsMatchIn(Txt.norm(doc.title() + " " + url))) return true
+        val corpo = doc.body()?.text().orEmpty()
+        return corpo.length < 900 && BLOQUEIO.containsMatchIn(Txt.norm(corpo))
+    }
 
-        for (o in jsonLdProducts(doc)) {
-            val p = priceOf(o.opt("offers"))
-            if (p != null) return PageInfo(o.optString("name").ifBlank { title }, p)
+    /** Lê a página de um produto. [m] ajuda a escolher o produto certo quando a página traz vários. */
+    fun lerPagina(html: String, m: Matcher): Pagina {
+        val doc = Jsoup.parse(html)
+        val bloqueada = ehBloqueio(html)
+        val h1 = doc.select("h1").firstOrNull { it.text().length > 5 }?.text().orEmpty()
+        val og = doc.selectFirst("meta[property=og:title]")?.attr("content").orEmpty()
+        val nomes = listOf(h1, og, doc.title()).filter { it.isNotBlank() }
+
+        // produto principal do JSON-LD: o que mais combina com o cadastro, dentre os que combinam com a página
+        val lds = jsonLdProducts(doc).filter { it.txt("name").isNotBlank() || it.has("offers") }
+        val principal = lds.maxByOrNull { o ->
+            val n = o.txt("name")
+            (if (m.temCodigoEm(n + " " + codigosLd(o).joinToString(" "))) 2.0 else 0.0) + m.nota(n) +
+                (if (o.has("offers")) 0.2 else 0.0)
+        }
+        val titulo = (listOf(h1, principal?.txt("name").orEmpty(), og, doc.title())).firstOrNull { it.isNotBlank() }.orEmpty()
+
+        var esgotado = false
+        var preco: Double? = null
+        if (principal != null) {
+            preco = priceOf(principal.opt("offers"))
+                ?: principal.optJSONArray("hasVariant")?.let { v -> (0 until v.length()).mapNotNull { i -> priceOf(v.optJSONObject(i)?.opt("offers")) }.minOrNull() }
+            esgotado = preco == null && todasEsgotadas(principal.opt("offers"))
         }
 
-        val metas = listOf(
-            "meta[property=product:price:amount]",
-            "meta[property=og:price:amount]",
-            "meta[itemprop=price]"
+        val limpo = doc.clone()
+        limpo.select("script, style, noscript, nav, footer, header, aside").remove()
+        limpo.select(RELACIONADOS).filter { it.selectFirst("h1") == null }.forEach { it.remove() }
+
+        if (preco == null && !esgotado) preco = precoDaPagina(doc, limpo, m, nomes)
+        if (preco == null && !esgotado) {
+            esgotado = Regex("nao temos estoque|produto (esta )?(indisponivel|esgotado)|nao disponivel no momento|avise-me quando (chegar|estiver)")
+                .containsMatchIn(Txt.norm(limpo.text()))
+        }
+
+        val ident = ArrayList<String>()
+        ident.addAll(nomes)
+        if (principal != null) {
+            ident.add(principal.txt("name"))
+            ident.addAll(codigosLd(principal))
+            ident.add(principal.txt("description").take(3000))
+        }
+        ident.add(doc.selectFirst("meta[name=description]")?.attr("content").orEmpty())
+        limpo.select(FICHA).forEach { ident.add(it.text().take(4000)) }
+        limpo.select(DESCRICAO).forEach { ident.add(it.text().take(4000)) }
+
+        return Pagina(
+            titulo = titulo,
+            preco = preco,
+            identificacao = ident.filter { it.isNotBlank() }.distinct().joinToString(" | ").take(40_000),
+            modelos = camposModelo(limpo) + (principal?.let { p -> listOf("mpn", "model").map { p.txt(it) } } ?: emptyList()).filter { it.isNotBlank() },
+            indisponivel = esgotado,
+            bloqueada = bloqueada && preco == null
         )
-        for (sel in metas) {
-            val v = parseMoney(doc.selectFirst(sel)?.attr("content"))
-            if (v != null) return PageInfo(title, v)
-        }
+    }
 
+    private fun camposModelo(doc: Document): List<String> {
+        val t = Txt.norm(doc.select(FICHA).joinToString(" | ") { it.text() })
+        return Regex("""\b(?:modelo(?: detalhado| do fabricante)?|numero do modelo|referencia(?: do fabricante)?|part number)\s*:?\s+([a-z0-9][a-z0-9\-./]{3,24})""")
+            .findAll(t).map { it.groupValues[1].trim('.', '-', '/') }.distinct().take(6).toList()
+    }
+
+    private fun precoDaPagina(doc: Document, limpo: Document, m: Matcher, nomes: List<String>): Double? {
+        for (sel in listOf("meta[property=product:price:amount]", "meta[property=og:price:amount]", "meta[itemprop=price]")) {
+            parseMoney(doc.selectFirst(sel)?.attr("content"))?.let { return it }
+        }
+        // Mercado Livre
+        limpo.selectFirst(".ui-pdp-price__second-line .andes-money-amount, .ui-pdp-price .andes-money-amount:not(s)")?.let { el ->
+            val f = el.selectFirst(".andes-money-amount__fraction")?.text()
+            if (f != null) parseMoney(f + "," + (el.selectFirst(".andes-money-amount__cents")?.text() ?: "00"))?.let { return it }
+        }
         val sels = listOf(
-            "#corePrice_feature_div .a-offscreen",
-            "span.a-price span.a-offscreen",
-            "[data-testid=price-value]",
-            "[itemprop=price]",
-            ".andes-money-amount__fraction"
+            "#corePriceDisplay_desktop_feature_div .priceToPay .a-offscreen", "#corePrice_feature_div .a-offscreen",
+            "#corePriceDisplay_mobile_feature_div .a-offscreen", "#corePrice_mobile_feature_div .a-offscreen",
+            "#apex_offerDisplay_mobile .a-offscreen", "#apex_offerDisplay_desktop .a-offscreen", "span.priceToPay .a-offscreen",
+            "h4.finalPrice", "[class*=finalPrice]", "[data-testid=price-value]", "[data-testid=product-price]", "[itemprop=price]"
         )
         for (sel in sels) {
-            val el = doc.selectFirst(sel) ?: continue
-            var txt = el.attr("content").ifBlank { el.text() }
-            if (sel.contains("andes-money-amount__fraction")) {
-                val cents = el.parent()?.selectFirst(".andes-money-amount__cents")?.text()
-                if (!cents.isNullOrBlank()) txt = txt + "," + cents
-            }
-            val v = parseMoney(txt)
-            if (v != null) return PageInfo(title, v)
+            val el = limpo.selectFirst(sel) ?: continue
+            val v = if (el.hasAttr("content")) parseMoney(el.attr("content")) else precoAVista(el.text()) ?: parseMoney(el.text())
+            if (v != null) return v
         }
-
-        // Último recurso: valores soltos no JSON embutido da página (Mercado Livre e outras)
-        val bruto = doc.select("script").joinToString("\n") { it.data() }
-        val padroes = listOf(
-            Regex(""""current_price"\s*:\s*([0-9]+(?:\.[0-9]+)?)"""),
-            Regex(""""price"\s*:\s*\{[^{}]*?"value"\s*:\s*([0-9]+(?:\.[0-9]+)?)"""),
-            Regex(""""amount"\s*:\s*([0-9]+(?:\.[0-9]+)?)"""),
-            Regex(""""price"\s*:\s*([0-9]+(?:\.[0-9]+)?)[,}]""")
-        )
-        for (re in padroes) {
-            val v = re.find(bruto)?.groupValues?.get(1)?.toDoubleOrNull()
-            if (v != null && v > 1.0) return PageInfo(title, v)
+        // Dados embutidos: só vale o objeto que tem o nome deste produto
+        val base = nomes.map { Matcher.compacto(it) }
+        embutidos(doc, "").filter { h ->
+            val n = Matcher.compacto(h.title)
+            m.temCodigoEm(h.title + " " + h.card) || base.any { b -> b.contains(n) || n.contains(b) && b.length > 12 }
+        }.minByOrNull { it.price }?.let { return it.price }
+        // Blocos de preço da página, sem as vitrines
+        for (el in limpo.select("[class*=price], [class*=Price], [class*=preco], [class*=Preco], [id*=price], [id*=preco]")) {
+            val t = el.text()
+            if (t.length in 4..400) precoAVista(t)?.let { return it }
         }
-        // Mercado Livre: preço por extenso para leitores de tela ("129 reais com 90 centavos")
-        val reExt = Regex("""(\d[\d.]*)\s+reais(?:\s+com\s+(\d{1,2})\s+centavos)?""")
-        val principal = doc.select(".ui-pdp-price__second-line [aria-label], .ui-pdp-price [aria-label], [data-testid=price-part] [aria-label]")
-        for (el in principal + doc.select("[aria-label*=reais]")) {
-            val m = reExt.find(el.attr("aria-label")) ?: continue
-            val inteiro = m.groupValues[1].replace(".", "")
-            val cent = m.groupValues[2].ifBlank { "0" }.padStart(2, '0')
-            val v = (inteiro + "." + cent).toDoubleOrNull()
-            if (v != null && v > 0) return PageInfo(title, v)
-        }
-        val tw = parseMoney(doc.selectFirst("meta[name=twitter:data1]")?.attr("content"))
-        if (tw != null) return PageInfo(title, tw)
         return null
     }
 
@@ -169,7 +397,7 @@ object PriceParser {
 
     private fun absolute(base: String, u: String): String =
         try {
-            URL(URL(base), u).toString()
+            if (base.isBlank()) u else URL(URL(base), u).toString()
         } catch (e: Exception) {
             u
         }
@@ -177,175 +405,83 @@ object PriceParser {
     private fun priceFromItem(el: Element, st: StoreDef): Double? {
         if (st.priceSel.isBlank()) return null
         if (st.host.contains("mercadolivre")) {
-            val frac = el.selectFirst(st.priceSel)?.text() ?: return null
-            val cents = el.selectFirst(".poly-price__current .andes-money-amount__cents")?.text()
-                ?: el.selectFirst(".andes-money-amount__cents")?.text()
-                ?: "00"
-            return parseMoney(frac + "," + cents)
+            val atual = el.selectFirst(".poly-price__current .andes-money-amount")
+                ?: el.select(".andes-money-amount").firstOrNull { it.tagName() != "s" && !it.className().contains("previous") }
+                ?: return null
+            val f = atual.selectFirst(".andes-money-amount__fraction")?.text() ?: return null
+            return parseMoney(f + "," + (atual.selectFirst(".andes-money-amount__cents")?.text() ?: "00"))
         }
-        return parseMoney(el.selectFirst(st.priceSel)?.text())
+        // preço riscado não vale
+        val e = el.select(st.priceSel).firstOrNull { x -> x.closest(".a-text-price, s, del, [data-a-strike=true]") == null } ?: return null
+        return precoAVista(e.text()) ?: parseMoney(e.text())
     }
 
     fun parseSearch(html: String, baseUrl: String, st: StoreDef): List<Hit> {
         val doc = Jsoup.parse(html, baseUrl)
         val out = ArrayList<Hit>()
 
-        for (o in jsonLdProducts(doc)) {
-            val name = o.optString("name")
-            val p = priceOf(o.opt("offers"))
-            val u = o.optString("url")
-            if (name.isNotBlank() && p != null) {
-                out.add(Hit(name, p, if (u.isBlank()) baseUrl else absolute(baseUrl, u)))
-            }
-        }
-
         if (st.itemSel.isNotBlank()) {
             for (el in doc.select(st.itemSel)) {
-                val title = if (st.titleSel.isBlank()) "" else el.selectFirst(st.titleSel)?.text().orEmpty()
-                val price = priceFromItem(el, st)
-                val link = (if (st.linkSel.isBlank()) null else el.selectFirst(st.linkSel))
-                    ?: el.selectFirst("a[href]")
-                val href = link?.absUrl("href").orEmpty()
+                val title = if (st.titleSel.isBlank()) "" else
+                    el.select(st.titleSel).map { it.text().ifBlank { it.attr("aria-label") } }.maxByOrNull { it.length }.orEmpty()
+                val price = priceFromItem(el, st) ?: precoAVista(el.text())
+                val link = (if (st.linkSel.isBlank()) null else el.selectFirst(st.linkSel)) ?: el.selectFirst("a[href]")
+                    ?: el.takeIf { it.hasAttr("href") }
                 if (title.isNotBlank() && price != null) {
-                    val extra = el.select("[aria-label], [title]").joinToString(" ") { it.attr("aria-label") + " " + it.attr("title") }
-                    out.add(Hit(title, price, href.ifBlank { baseUrl }, (el.text() + " " + extra).take(1500)))
+                    out.add(Hit(title, price, link?.absUrl("href").orEmpty().ifBlank { baseUrl }, cartao(el)))
                 }
             }
         }
-
-        if (out.isEmpty()) out.addAll(generic(doc, baseUrl))
-        return out.distinctBy { it.url + "|" + it.price }
+        for (o in jsonLdProducts(doc)) {
+            val name = o.txt("name")
+            val p = priceOf(o.opt("offers"))
+            val u = o.txt("url").ifBlank { o.txt("@id") }
+            if (name.isNotBlank() && p != null) {
+                out.add(Hit(name, p, if (u.isBlank()) baseUrl else absolute(baseUrl, u), codigosLd(o).joinToString(" ")))
+            }
+        }
+        // o site mudou de layout: usa os dados embutidos e, por último, os links com "R$" por perto
+        if (out.isEmpty()) out.addAll(embutidos(doc, baseUrl))
+        if (out.isEmpty()) out.addAll(generic(doc))
+        return out.distinctBy { it.url + "|" + it.price + "|" + it.title }
     }
 
-    /** Leitura genérica: links com texto de produto e um "R$" perto do link. */
-    private fun generic(doc: Document, baseUrl: String): List<Hit> {
+    private fun cartao(el: Element): String {
+        val extra = el.select("[aria-label], [title], img[alt]").joinToString(" ") { it.attr("aria-label") + " " + it.attr("title") + " " + it.attr("alt") }
+        return (el.text() + " " + extra).take(1500)
+    }
+
+    /** Leitura genérica: o maior bloco em volta do link que ainda pertence a um só produto. */
+    private fun generic(doc: Document): List<Hit> {
         val out = ArrayList<Hit>()
-        val reMoney = Regex("""R\$\s*\d[\d.,]*""")
         for (a in doc.select("a[href]")) {
-            var title = a.attr("title").ifBlank { a.text() }.trim()
-            title = title.substringBefore("R$").trim()
-            if (title.length < 12) continue
+            if (out.size >= 80) break
+            val href = a.absUrl("href")
+            if (!href.startsWith("http")) continue
             var node: Element? = a
             var price: Double? = null
+            var bloco: Element? = null
             var depth = 0
-            var card = ""
-            while (node != null && depth < 5) {
-                val t = node.text()
-                if (t.length < 700) {
-                    val m = reMoney.find(t)
-                    if (m != null) {
-                        price = parseMoney(m.value)
-                        card = t
-                        break
-                    }
+            while (node != null && depth < 6) {
+                val destinos = node.select("a[href]").map { it.absUrl("href").substringBefore('?') }.distinct().size
+                if (depth > 0 && destinos > 3 || node.text().length > 900) break
+                price = precoAVista(node.text())
+                if (price != null) {
+                    bloco = node
+                    break
                 }
                 node = node.parent()
                 depth++
             }
-            val href = a.absUrl("href")
-            if (price != null && href.isNotBlank()) out.add(Hit(title, price, href, card))
-            if (out.size >= 60) break
+            if (price == null || bloco == null) continue
+            val nomes = listOf(
+                a.attr("title"), a.attr("aria-label"), a.selectFirst("h2, h3, h4")?.text().orEmpty(),
+                bloco.selectFirst("h2, h3, h4, [class*=name], [class*=title], [class*=Name], [class*=Title]")?.text().orEmpty(),
+                a.selectFirst("img[alt]")?.attr("alt").orEmpty(), a.text().substringBefore("R$")
+            )
+            val title = nomes.map { it.substringBefore("R$").trim() }.firstOrNull { it.length >= 12 } ?: continue
+            out.add(Hit(title, price, href, cartao(bloco)))
         }
-        return out
-    }
-
-    // ---------- comparação de nomes ----------
-
-    private val STOP = setOf("de", "da", "do", "das", "dos", "com", "para", "em", "um", "uma", "por", "sem")
-
-    private fun tokens(s: String): List<String> =
-        Txt.norm(s).split(Regex("[^a-z0-9]+")).filter { it.length >= 2 && it !in STOP }
-
-    private fun compact(s: String): String = Txt.norm(s).replace(Regex("[^a-z0-9]"), "")
-
-    /**
-     * O título encontrado na loja é do mesmo produto cadastrado?
-     * O modelo precisa aparecer inteiro no título (ignorando hífens e espaços);
-     * as palavras da descrição valem como confirmação adicional.
-     */
-    /** Palavras típicas de acessório/peça. Se aparecem no anúncio e não na descrição, não é o produto. */
-    private val ACESSORIO = setOf(
-        "kit", "mascara", "mascaras", "refil", "refis", "peca", "pecas", "reposicao", "capa", "case", "pelicula",
-        "suporte", "cabo", "carregador", "adaptador", "filtro", "filtros", "copo", "mangueira", "compativel",
-        "bocal", "chicote", "fonte", "bateria", "acessorio", "acessorios", "bolsa", "estojo", "tampa", "parafuso"
-    )
-
-    fun isAccessory(desc: String, title: String): Boolean {
-        val d = tokens(desc).toSet()
-        return tokens(title).any { it in ACESSORIO && it !in d }
-    }
-
-    /** Anúncio parecido sem o modelo: quase todas as palavras da descrição e nada de acessório. */
-    fun similar(desc: String, title: String): Boolean {
-        if (rejected(desc, "", title)) return false
-        val tn = Txt.norm(title)
-        val want = tokens(desc)
-        if (want.isEmpty()) return false
-        if (want.filter { w -> w.any { it.isDigit() } }.any { !tn.contains(it) }) return false
-        val ok = want.count { tn.contains(it) }
-        return ok.toDouble() / want.size >= 0.8
-    }
-
-    /** Código que parece modelo de outro produto (ex.: S3-Q09AA31F quando o cadastrado é LP1419IVSM). */
-    fun foreignModel(model: String, title: String): Boolean {
-        val m = compact(model)
-        if (m.isEmpty()) return false
-        for (raw in title.split(Regex("[\\s,;/()|]+"))) {
-            val t = compact(raw)
-            if (t.length < 6) continue
-            var trocas = 0
-            for (i in 1 until t.length) if (t[i].isDigit() != t[i - 1].isDigit()) trocas++
-            if (trocas < 2) continue
-            if (t.contains(m) || m.contains(t)) continue
-            return true
-        }
-        return false
-    }
-
-    private fun numeros(s: String): List<String> =
-        Regex("""\d{1,3}(?:\.\d{3})+|\d+""").findAll(s).map { it.value.replace(".", "") }.toList()
-
-    /** Números da descrição (BTU, litros, polegadas, GB...) precisam aparecer no anúncio. */
-    fun numbersOk(desc: String, model: String, title: String): Boolean {
-        val m = compact(model)
-        val tc = compact(title)
-        return numeros(desc).filter { it.length >= 2 && !m.contains(it) }.all { tc.contains(it) }
-    }
-
-    /** Descarta acessório, outro modelo ou número diferente (ex.: 9000 BTU no lugar de 14000). */
-    fun rejected(desc: String, model: String, title: String): Boolean =
-        isAccessory(desc, title) || foreignModel(model, title) || !numbersOk(desc, model, title)
-
-    /** O modelo aparece em algum lugar do texto (ignorando espaços, hífens e pontos)? */
-    fun hasModel(model: String, text: String): Boolean {
-        val m = compact(model)
-        return m.isNotEmpty() && compact(text).contains(m)
-    }
-
-    /** Quanto do texto da descrição aparece no título (0 a 1), sem contar o modelo. */
-    fun descScore(desc: String, model: String, title: String): Double {
-        val tn = Txt.norm(title)
-        val doModelo = tokens(model).toSet()
-        val want = tokens(desc).filter { it !in doModelo && !hasModel(model, it) }
-        if (want.isEmpty()) return 1.0
-        return want.count { tn.contains(it) }.toDouble() / want.size
-    }
-
-    fun matches(desc: String, model: String, title: String): Boolean {
-        if (rejected(desc, model, title)) return false
-        val tn = Txt.norm(title)
-        val modelo = compact(model)
-        if (modelo.isNotEmpty() && !compact(title).contains(modelo)) return false
-
-        val doModelo = tokens(model).toSet()
-        val want = tokens(desc).filter { it !in doModelo }
-        if (want.isEmpty()) return true
-        val numeros = want.filter { w -> w.any { it.isDigit() } }
-        if (numeros.any { !tn.contains(it) }) return false
-        val palavras = want.filter { it !in numeros }
-        if (palavras.isEmpty()) return true
-        val ok = palavras.count { tn.contains(it) }
-        val minimo = if (modelo.isNotEmpty()) 0.5 else 0.7
-        return ok.toDouble() / palavras.size >= minimo
+        return out.distinctBy { it.url + it.price }
     }
 }

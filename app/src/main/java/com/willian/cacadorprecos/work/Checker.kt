@@ -15,7 +15,9 @@ object Checker {
     suspend fun runAll(ctx: Context) {
         Repo.update { it.copy(checking = true) }
         try {
-            val ids = Repo.state.value.products.filter { !it.paused }.map { it.id }
+            val ids = Repo.state.value.products.filter { !it.paused }
+                .sortedBy { it.lastCheck } // se o Android interromper, os que faltaram vão primeiro na próxima
+                .map { it.id }
             for (id in ids) checkOne(ctx, id)
         } finally {
             Repo.update { s ->
@@ -38,13 +40,14 @@ object Checker {
         val p0 = before.products.firstOrNull { it.id == id } ?: return
         val res = PriceFetcher.fetch(p0, before.settings)
         val now = System.currentTimeMillis()
-        // alerta e histórico usam anúncios confirmados pelo modelo; parecidos só entram se não houver nenhum
-        val best = res.quotes.filter { !it.similar }.minByOrNull { it.price } ?: res.quotes.minByOrNull { it.price }
+        // o menor preço entre os anúncios com a maior certeza (código/link, depois descrição, depois parecido)
+        val certeza = res.quotes.maxOfOrNull { it.certeza } ?: 0
+        val best = res.quotes.filter { it.certeza == certeza }.minByOrNull { it.price }
         // um preço por loja (o menor de cada), do mais barato para o mais caro
         val ofertas = res.quotes.groupBy { if (it.url.isNotBlank()) it.url else it.store }
             .map { (_, qs) -> qs.minBy { it.price } }
             .sortedBy { it.price }
-            .map { PricePoint(now, it.price, it.store, it.url, it.title) }
+            .map { PricePoint(now, it.price, it.store, it.url, it.title, it.como) }
         var fired: AlertItem? = null
 
         val falhas = res.status.entries.filter { !it.value.ok }
@@ -58,12 +61,13 @@ object Checker {
                 else "Nenhum preço encontrado. " + falhas
                 return@update st.copy(
                     status = status,
-                    products = st.products.map { if (it.id == id) it.copy(lastCheck = now, lastError = err, offers = emptyList()) else it }
+                    products = st.products.map { if (it.id == id) it.copy(lastCheck = now, lastError = err, offers = emptyList(), linkMsgs = res.linkMsgs) else it }
                 )
             }
             val (np0, alert) = record(p, best, now)
             val np = np0.copy(
                 offers = ofertas,
+                linkMsgs = res.linkMsgs,
                 lastError = if (ofertas.size < 3 && falhas.isNotEmpty()) falhas else null
             )
             fired = alert
@@ -99,9 +103,9 @@ object Checker {
 
         val comNovo: List<PricePoint> =
             if (last != null && last.price == q.price && last.store == q.store) {
-                hist.dropLast(1) + last.copy(time = now, url = q.url)
+                hist.dropLast(1) + last.copy(time = now, url = q.url, title = q.title, how = q.como)
             } else {
-                hist + PricePoint(now, q.price, q.store, q.url, q.title)
+                hist + PricePoint(now, q.price, q.store, q.url, q.title, q.como)
             }
         // guarda só o período escolhido no cadastro (o menor valor histórico fica à parte)
         val limite = now - p.keepDays * 86_400_000L
@@ -111,7 +115,7 @@ object Checker {
 
         val oldLow = p.lowest
         val isNewLow = oldLow == null || q.price < oldLow.price
-        val low: PricePoint? = if (isNewLow) PricePoint(now, q.price, q.store, q.url, q.title) else oldLow
+        val low: PricePoint? = if (isNewLow) PricePoint(now, q.price, q.store, q.url, q.title, q.como) else oldLow
 
         val drop = base != null && q.price < base && q.price <= base * (1 - p.alertPct / 100.0)
         val alvo = p.targetPrice
@@ -120,7 +124,7 @@ object Checker {
 
         var alert: AlertItem? = null
         var lastAlert = p.lastAlertPrice
-        if (fresh && (drop || target || (isNewLow && hist.isNotEmpty()))) {
+        if (!q.similar && fresh && (drop || target || (isNewLow && hist.isNotEmpty()))) {
             val kind: String
             val title: String
             val text: String

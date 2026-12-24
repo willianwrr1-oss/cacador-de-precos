@@ -19,11 +19,11 @@ object MercadoLivre {
     }
 
     /** Consulta a API pública do anúncio. Retorna null se a resposta não trouxer preço. */
-    fun viaApi(id: String): PriceParser.PageInfo? {
+    fun viaApi(id: String): Pair<Double, String>? {
         val json = Http.get("https://api.mercadolibre.com/items/MLB" + id)
         val o = JSONObject(json)
         val price = o.optDouble("price", 0.0)
         if (price <= 0.0) return null
-        return PriceParser.PageInfo(o.optString("title"), price)
+        return price to o.optString("title")
     }
 }

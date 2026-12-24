@@ -28,6 +28,8 @@ object Fmt {
 
     fun day(t: Long): String = SimpleDateFormat("dd/MM", br).format(Date(t))
 
+    fun mb(bytes: Long): String = String.format(br, "%.1f", bytes / 1_048_576.0) + " MB"
+
     fun interval(min: Int): String = if (min < 60) "$min min" else "${min / 60} h"
 
     /** Períodos de guarda do histórico, em dias. */

@@ -10,7 +10,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,10 +31,11 @@ import com.willian.cacadorprecos.BuildConfig
 import com.willian.cacadorprecos.data.AppState
 import com.willian.cacadorprecos.data.Fmt
 import com.willian.cacadorprecos.data.Repo
+import com.willian.cacadorprecos.update.UpdateState
 import com.willian.cacadorprecos.work.Scheduler
 
 @Composable
-fun SettingsScreen(state: AppState) {
+fun SettingsScreen(state: AppState, upd: UpdateState, onUpdate: () -> Unit) {
     val ctx = LocalContext.current
     val s = state.settings
     var sobre by remember { mutableStateOf(false) }
@@ -108,6 +112,23 @@ fun SettingsScreen(state: AppState) {
                 )
                 TextButton(onClick = { limpar = true }) {
                     Text("Limpar histórico de todos os produtos", color = Pal.Danger, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            // ---- update ----
+            AppCard(onClick = onUpdate, borderColor = if (upd.selo) Pal.Teal else Pal.Line) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Filled.Download, contentDescription = null, tint = Pal.Teal)
+                    Column(Modifier.weight(1f)) {
+                        Text("Update", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                        val nova = upd.nova
+                        Text(
+                            if (nova != null && upd.selo) "Nova versão " + nova.versao + " disponível"
+                            else "Versão " + BuildConfig.VERSION_NAME + " · procurar atualização",
+                            fontSize = 13.sp, color = if (upd.selo) Pal.GoodFg else Pal.Muted
+                        )
+                    }
+                    if (upd.selo) UpdateBadge()
                 }
             }
 

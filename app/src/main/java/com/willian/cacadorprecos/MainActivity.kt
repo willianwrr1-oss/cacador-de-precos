@@ -11,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocalOffer
@@ -31,9 +32,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.willian.cacadorprecos.data.Repo
 import com.willian.cacadorprecos.ui.AddScreen
@@ -44,6 +47,9 @@ import com.willian.cacadorprecos.ui.Pal
 import com.willian.cacadorprecos.ui.PrecosTheme
 import com.willian.cacadorprecos.ui.SettingsScreen
 import com.willian.cacadorprecos.ui.SourcesScreen
+import com.willian.cacadorprecos.ui.UpdateBadge
+import com.willian.cacadorprecos.ui.UpdateScreen
+import com.willian.cacadorprecos.update.Updater
 import com.willian.cacadorprecos.work.Scheduler
 
 sealed class Route {
@@ -51,6 +57,7 @@ sealed class Route {
     object Alerts : Route()
     object Sources : Route()
     object Settings : Route()
+    object Update : Route()
     object Add : Route()
     data class Detail(val id: String) : Route()
 }
@@ -63,6 +70,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Repo.start(applicationContext)
+        Updater.start(applicationContext)
+        // apaga o APK da atualização anterior; se a tela só foi recriada, o instalador ainda pode estar lendo
+        if (savedInstanceState == null) Updater.limpar(applicationContext)
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
@@ -73,16 +83,22 @@ class MainActivity : ComponentActivity() {
             PrecosTheme { AppRoot() }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        Updater.autoVerificar()
+    }
 }
 
 @Composable
 fun AppRoot() {
     val ctx = LocalContext.current
     val state by Repo.state.collectAsState()
+    val upd by Updater.state.collectAsState()
     var route by remember { mutableStateOf<Route>(Route.Home) }
     val naoLidos = state.alerts.count { it.unread }
 
-    BackHandler(enabled = route != Route.Home) { route = Route.Home }
+    BackHandler(enabled = route != Route.Home) { route = if (route == Route.Update) Route.Settings else Route.Home }
 
     val cores = NavigationBarItemDefaults.colors(
         selectedIconColor = Pal.Teal,
@@ -123,9 +139,14 @@ fun AppRoot() {
                         colors = cores
                     )
                     NavigationBarItem(
-                        selected = route == Route.Settings,
+                        selected = route == Route.Settings || route == Route.Update,
                         onClick = { route = Route.Settings },
-                        icon = { Icon(Icons.Filled.Tune, contentDescription = null) },
+                        icon = {
+                            Box {
+                                Icon(Icons.Filled.Tune, contentDescription = null)
+                                if (upd.selo) UpdateBadge(Modifier.align(Alignment.TopEnd).offset(x = 13.dp, y = (-9).dp))
+                            }
+                        },
                         label = { Text("Ajustes") },
                         colors = cores
                     )
@@ -151,7 +172,8 @@ fun AppRoot() {
                 is Route.Detail -> DetailScreen(state, r.id, onBack = { route = Route.Home })
                 Route.Alerts -> AlertsScreen(state, onOpen = { route = Route.Detail(it) })
                 Route.Sources -> SourcesScreen(state)
-                Route.Settings -> SettingsScreen(state)
+                Route.Settings -> SettingsScreen(state, upd, onUpdate = { route = Route.Update })
+                Route.Update -> UpdateScreen(upd, onBack = { route = Route.Settings })
                 Route.Add -> AddScreen(state, onClose = { route = Route.Home }, onSaved = { route = Route.Home })
             }
         }

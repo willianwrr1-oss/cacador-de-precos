@@ -12,6 +12,16 @@ val buildDate: String = SimpleDateFormat("dd/MM/yyyy").apply {
     timeZone = TimeZone.getTimeZone("America/Sao_Paulo")
 }.format(Date())
 
+// Fonte única da versão: a primeira linha "## x.y.z" de historico.txt (também usada na tag e na Release)
+val versaoApp: String = file("src/main/assets/historico.txt").readLines()
+    .firstNotNullOfOrNull { Regex("^## *([0-9][0-9.]*)").find(it)?.groupValues?.get(1) }
+    ?: error("historico.txt precisa ter uma linha \"## x.y.z\"")
+
+// Minutos desde 1970: sempre cresce. Não voltar a usar o número da execução do Actions, que é menor.
+val codigoApp: Int = System.getenv("VERSION_CODE")?.toIntOrNull() ?: (System.currentTimeMillis() / 60_000L).toInt()
+
+val repositorio: String = System.getenv("GITHUB_REPOSITORY") ?: "willianwrr1-oss/cacador-de-precos"
+
 android {
     namespace = "com.willian.cacadorprecos"
     compileSdk = 34
@@ -20,9 +30,9 @@ android {
         applicationId = "com.willian.cacadorprecos"
         minSdk = 29
         targetSdk = 34
-        // sobe a cada build do GitHub Actions
-        versionCode = maxOf(1, (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt())
-        versionName = "1.6.0"
+        versionCode = codigoApp
+        versionName = versaoApp
+        buildConfigField("String", "UPDATE_REPO", "\"$repositorio\"")
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
     }
 
