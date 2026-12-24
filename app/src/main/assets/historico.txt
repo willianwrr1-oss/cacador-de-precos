@@ -1,3 +1,9 @@
+## 1.9.3 - 24/12/2026
+- Produto esgotado não aparece mais como preço atual: o app confere a disponibilidade antes de ler o valor
+- Em página de produto esgotado, o preço dos itens patrocinados ou relacionados não é mais lido
+- Sem nenhuma oferta à venda, a tela mostra "Sem oferta disponível" e o último preço visto, com a data
+- Sem internet, as ofertas anteriores são mantidas em vez de o produto parecer esgotado
+
 ## 1.9.2 - 24/12/2026
 - Peças não passam mais como o produto: o app confere o que está sendo vendido no começo do título (ex.: "Grade traseira ar condicionado LP1419IVSM" é recusado)
 - Segunda trava pelo preço: valor muito abaixo dos links cadastrados, das outras lojas ou do histórico é ignorado, com o motivo na aba Fontes

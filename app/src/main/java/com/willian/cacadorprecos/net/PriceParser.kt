@@ -185,6 +185,8 @@ object PriceParser {
     private fun precoJson(o: JSONObject, prof: Int = 0): Double? {
         val disp = o.opt("AvailableQuantity")
         if (disp is Number && disp.toInt() == 0) return null
+        for (k in listOf("available", "isAvailable", "inStock")) if (o.opt(k) == false) return null
+        if (esgotada(o) || Regex("unavailable|out_of_stock|esgotado|indisponivel").containsMatchIn(Txt.norm(o.txt("availability")))) return null
         for (k in K_PRECO) {
             if (k == "value" && prof == 0) continue
             valorDe(o.opt(k))?.let { return it }
@@ -272,7 +274,7 @@ object PriceParser {
         "[class*=related], [class*=Related], [class*=carousel], [class*=Carousel], [class*=recommend], [class*=Recommend], " +
             "[class*=shelf], [class*=Shelf], [class*=upsell], [class*=similar], [class*=Similar], [class*=vitrine], " +
             "[class*=breadcrumb], [class*=sponsored], [id*=related], [id*=Related], [id*=recommend], [id*=Recommend], " +
-            "[id*=carousel], [id*=sims-], [id*=similar], [data-testid*=related], [data-testid*=recommend], [data-testid*=carousel]"
+            "[id*=carousel], [id*=sims-], [id*=sp_detail], [cel_widget_id*=sims], [cel_widget_id*=sp_], [data-component-type*=sp-], [id*=similar], [data-testid*=related], [data-testid*=recommend], [data-testid*=carousel]"
 
     private const val FICHA =
         "table, dl, [class*=spec], [class*=Spec], [class*=ficha], [class*=Ficha], [class*=caracter], [class*=Caracter], " +
@@ -321,15 +323,17 @@ object PriceParser {
             esgotado = preco == null && todasEsgotadas(principal.opt("offers"))
         }
 
+        val emEstoque = principal != null && preco != null && Regex("InStock|InStoreOnly|LimitedAvailability", RegexOption.IGNORE_CASE)
+            .containsMatchIn(principal.opt("offers")?.toString().orEmpty())
+
         val limpo = doc.clone()
         limpo.select("script, style, noscript, nav, footer, header, aside").remove()
         limpo.select(RELACIONADOS).filter { it.selectFirst("h1") == null }.forEach { it.remove() }
 
+        // A disponibilidade vem antes do preço: página de produto esgotado mostra preço de outros itens
+        if (!esgotado && !emEstoque) esgotado = semEstoque(limpo)
+        if (esgotado) preco = null
         if (preco == null && !esgotado) preco = precoDaPagina(doc, limpo, m, nomes)
-        if (preco == null && !esgotado) {
-            esgotado = Regex("nao temos estoque|produto (esta )?(indisponivel|esgotado)|nao disponivel no momento|avise-me quando (chegar|estiver)")
-                .containsMatchIn(Txt.norm(limpo.text()))
-        }
 
         val ident = ArrayList<String>()
         ident.addAll(nomes)
@@ -350,6 +354,33 @@ object PriceParser {
             indisponivel = esgotado,
             bloqueada = bloqueada && preco == null
         )
+    }
+
+    private val SEM_ESTOQUE_CERTO = Regex(
+        "nao temos previsao de quando|nao temos (mais )?(esse |este |o )?(produto )?(em )?estoque|(anuncio|publicacao) (pausad|finalizad|encerrad)[ao]|" +
+            "este produto (esta|encontra-se|se encontra) (temporariamente )?(indisponivel|esgotado|fora de estoque)"
+    )
+    private val SEM_ESTOQUE_PROVAVEL = Regex(
+        "produto (temporariamente )?(indisponivel|esgotado|fora de estoque|fora de linha)|(item|estoque) esgotado|" +
+            "nao disponivel no momento|indisponivel no momento|avise-me quando|avisar quando chegar|me avise quando"
+    )
+    private val COMPRAR = Regex("^(comprar( agora)?|compre agora|(adicionar|colocar|por|botar) (ao|a|no|na) (carrinho|sacola|cesta)( de compras)?)$")
+
+    /** O produto desta página está fora de venda? [doc] já sem vitrines e produtos relacionados. */
+    private fun semEstoque(doc: Document): Boolean {
+        // Amazon: bloco próprio de disponibilidade
+        if (doc.selectFirst("#outOfStock, #outOfStock_feature_div #outOfStock") != null) return true
+        doc.selectFirst("#availability")?.let {
+            if (Regex("nao disponivel|indisponivel|nao temos previsao").containsMatchIn(Txt.norm(it.text()))) return true
+        }
+        val t = Txt.norm(doc.text())
+        if (SEM_ESTOQUE_CERTO.containsMatchIn(t)) return true
+        if (!SEM_ESTOQUE_PROVAVEL.containsMatchIn(t)) return false
+        // com botão de compra ativo, o aviso é de outra voltagem, cor ou vendedor
+        return doc.select("button, input[type=submit], input[type=button], a[role=button], a[class*=buy], a[class*=btn]").none { b ->
+            !b.hasAttr("disabled") && b.attr("aria-disabled") != "true" &&
+                COMPRAR.matches(Txt.norm(b.text().ifBlank { b.attr("value").ifBlank { b.attr("aria-label") } }).trim())
+        }
     }
 
     private fun camposModelo(doc: Document): List<String> {
@@ -384,6 +415,8 @@ object PriceParser {
             val n = Matcher.compacto(h.title)
             m.temCodigoEm(h.title + " " + h.card) || base.any { b -> b.contains(n) || n.contains(b) && b.length > 12 }
         }.minByOrNull { it.price }?.let { return it.price }
+        // Na Amazon o preço do produto só fica nos blocos acima; o resto da página é de outros itens
+        if (doc.selectFirst("#productTitle, #dp, #ppd") != null) return null
         // Blocos de preço da página, sem as vitrines
         for (el in limpo.select("[class*=price], [class*=Price], [class*=preco], [class*=Preco], [id*=price], [id*=preco]")) {
             val t = el.text()
@@ -442,8 +475,10 @@ object PriceParser {
         // o site mudou de layout: usa os dados embutidos e, por último, os links com "R$" por perto
         if (out.isEmpty()) out.addAll(embutidos(doc, baseUrl))
         if (out.isEmpty()) out.addAll(generic(doc))
-        return out.distinctBy { it.url + "|" + it.price + "|" + it.title }
+        return out.filterNot { ESGOTADO_NO_CARTAO.containsMatchIn(Txt.norm(it.card)) }.distinctBy { it.url + "|" + it.price + "|" + it.title }
     }
+
+    private val ESGOTADO_NO_CARTAO = Regex("\\b(produto )?(indisponivel|esgotado)\\b|avise-me|nao disponivel")
 
     private fun cartao(el: Element): String {
         val extra = el.select("[aria-label], [title], img[alt]").joinToString(" ") { it.attr("aria-label") + " " + it.attr("title") + " " + it.attr("alt") }

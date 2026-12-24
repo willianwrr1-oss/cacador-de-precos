@@ -56,7 +56,7 @@ object Checker {
         // preço lido por você na página da loja vale por 3 dias, se a busca automática não trouxe outro dela
         val lojasLidas = res.quotes.map { it.store }.toSet()
         val manuais = Repo.state.value.products.firstOrNull { it.id == id }?.offers.orEmpty()
-            .filter { it.how == "manual" && now - it.time < 3 * 86_400_000L && it.store !in lojasLidas }
+            .filter { it.how == "manual" && now - it.time < (if (it.store in res.indisponiveis) 12 * 3_600_000L else 3 * 86_400_000L) && it.store !in lojasLidas }
         // um preço por loja (o menor de cada), do mais barato para o mais caro
         val ofertas = res.quotes.groupBy { if (it.url.isNotBlank()) it.url else it.store }
             .map { (_, qs) -> qs.minBy { it.price } }
@@ -81,9 +81,17 @@ object Checker {
                     }
                 )
             }
+            // sem internet não dá para dizer que o produto acabou: mantém as ofertas que já existiam
+            if (best == null && res.semRede) {
+                return@update st.copy(
+                    status = status,
+                    products = st.products.map { if (it.id == id) it.copy(lastError = "Sem internet na última tentativa. " + falhas, linkMsgs = res.linkMsgs) else it }
+                )
+            }
             if (best == null) {
                 val err = if (res.status.isEmpty()) "Nenhuma fonte ativa (confira se há link cadastrado e a loja está ligada em Fontes)"
-                else "Nenhum preço encontrado. " + falhas
+                else (if (res.indisponiveis.isNotEmpty()) "Indisponível em: " + res.indisponiveis.sorted().joinToString(", ") + ". " else "Nenhum preço encontrado. ") +
+                    res.status.entries.filter { !it.value.ok && it.key !in res.indisponiveis }.joinToString("; ") { it.key + ": " + it.value.message }
                 return@update st.copy(
                     status = status,
                     products = st.products.map { if (it.id == id) it.copy(lastCheck = now, lastError = err, offers = emptyList(), linkMsgs = res.linkMsgs) else it }

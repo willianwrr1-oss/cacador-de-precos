@@ -191,7 +191,8 @@ private fun ProductCard(p: Product, onClick: () -> Unit, onRefresh: () -> Unit, 
                 }
                 val n = p.offers.size
                 val sub = if (cur != null) cur.store + (if (n > 1) " · menor de $n lojas" else "") + " · " + Fmt.time(cur.time) else
-                    if (p.paused) "Pausado" else "Aguardando a primeira leitura"
+                    if (p.paused) "Pausado" else if (p.semOferta) "Sem oferta disponível · último " + Fmt.money(p.history.last().price) + " em " + Fmt.day(p.history.last().time)
+                    else "Aguardando a primeira leitura"
                 Text(sub, fontSize = 12.sp, color = Pal.Muted)
                 val erro = p.lastError
                 if (cur == null && erro != null) {

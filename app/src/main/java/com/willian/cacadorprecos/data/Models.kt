@@ -12,6 +12,13 @@ data class PricePoint(
     val how: String = ""
 )
 
+/** Certeza de que o anúncio é o produto: 3 = código ou link, 2 = descrição, 1 = parecido. */
+fun certezaDe(how: String): Int = when (how) {
+    "descricao" -> 2
+    "parecido" -> 1
+    else -> 3
+}
+
 /** Identifica um anúncio sem os parâmetros de rastreio do endereço. */
 fun chaveAnuncio(url: String, title: String): String {
     val u = url.substringBefore('?').substringBefore('#').trimEnd('/').lowercase()
@@ -60,12 +67,21 @@ data class Product(
     /** Anúncios que o usuário marcou como "não é este produto" (ver [chaveAnuncio]). */
     val recusados: Set<String> = emptySet()
 ) {
-    val current: PricePoint? get() = history.lastOrNull()
+    /**
+     * Melhor oferta disponível agora, vinda da última busca. Fica nula quando a busca não achou nenhuma
+     * (por exemplo, produto esgotado): o último preço do histórico não vale como preço atual.
+     */
+    val current: PricePoint?
+        get() = offers.sortedWith(compareByDescending<PricePoint> { certezaDe(it.how) }.thenBy { it.price }).firstOrNull()
+            ?: history.lastOrNull()?.takeIf { lastCheck <= it.time }
+
+    /** Já teve preço, mas a última busca não encontrou nenhuma oferta. */
+    val semOferta: Boolean get() = history.isNotEmpty() && current == null
 
     /** Variação do último preço em relação ao preço anterior diferente. */
     val changePct: Double?
         get() {
-            if (history.size < 2) return null
+            if (history.size < 2 || current?.price != history.last().price) return null
             val a = history[history.size - 2].price
             val b = history[history.size - 1].price
             return (b - a) / a * 100.0

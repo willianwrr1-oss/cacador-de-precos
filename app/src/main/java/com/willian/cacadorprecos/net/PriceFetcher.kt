@@ -6,6 +6,7 @@ import com.willian.cacadorprecos.data.StoreDef
 import com.willian.cacadorprecos.data.StoreStatus
 import com.willian.cacadorprecos.data.Stores
 import com.willian.cacadorprecos.data.Fmt
+import com.willian.cacadorprecos.data.certezaDe
 import com.willian.cacadorprecos.data.chaveAnuncio
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -37,21 +38,28 @@ object PriceFetcher {
     ) {
         val similar: Boolean get() = como == "parecido"
         /** Certeza de que é o produto: 3 = código ou link, 2 = descrição, 1 = parecido. */
-        val certeza: Int get() = when (como) {
-            "link", "manual", "codigo", "pagina" -> 3
-            "descricao" -> 2
-            else -> 1
-        }
+        val certeza: Int get() = certezaDe(como)
     }
 
     data class Result(
         val quotes: List<Quote>,
         val status: Map<String, StoreStatus>,
         val linkMsgs: Map<String, String> = emptyMap()
-    )
+    ) {
+        /** Lojas em que o produto foi encontrado, mas está sem estoque. */
+        val indisponiveis: Set<String> get() = status.filter { !it.value.ok && it.value.message.startsWith(INDISPONIVEL) }.keys
+        /** Nenhuma página abriu: falta de internet, e não falta do produto. */
+        val semRede: Boolean get() = quotes.isEmpty() && status.isNotEmpty() && status.values.all {
+            it.message.contains("Sem internet") || it.message.contains("não abriu no celular")
+        }
+    }
+
+    const val INDISPONIVEL = "Produto indisponível"
 
     /** Resultado de uma loja: as ofertas aceitas e o que mostrar na tela Fontes. */
     private class Leitura(val quotes: List<Quote>, val status: StoreStatus)
+
+    private class Indisponivel : IOException("$INDISPONIVEL nesta loja")
 
     private class Bloqueada : IOException("A loja bloqueou a leitura automática")
 
@@ -79,7 +87,7 @@ object PriceFetcher {
                 } catch (e: Exception) {
                     if (e is CancellationException && e !is TimeoutCancellationException) throw e
                     status[l.store] = StoreStatus(false, now, erro(e))
-                    linkMsgs[l.url] = "falhou: " + erro(e)
+                    linkMsgs[l.url] = if (e is Indisponivel) erro(e) + " no momento" else "falhou: " + erro(e)
                 }
                 delay(400)
             }
@@ -132,6 +140,7 @@ object PriceFetcher {
         val quotes = ArrayList<Quote>()
         var bloqueio = false
         var ultimaFalha: Exception? = null
+        var esgotado = false
 
         for (q in m.consultas()) {
             val hits = try {
@@ -147,12 +156,25 @@ object PriceFetcher {
             hits.forEach { vistos.putIfAbsent(it.url + "|" + it.title, it) }
 
             val exatos = hits.filter { m.avaliar(it.title, it.card).nivel == Nivel.CODIGO }
-            menorConfiavel(exatos)?.let { quotes.add(Quote(st.name, it.price, it.url, it.title, "codigo")) }
-            if (quotes.isNotEmpty()) break
+            // abre a página do escolhido para confirmar que ainda está à venda; se não estiver, tenta o próximo
+            var restam = exatos
+            for (vez in 0 until 3) {
+                val h = menorConfiavel(restam) ?: break
+                val pg = if (h.url.startsWith("http") && !h.url.startsWith(Stores.searchUrl(st, s, q)))
+                    tentar { PriceParser.lerPagina(Http.get(h.url), m) } else null
+                if (pg != null && pg.indisponivel) {
+                    esgotado = true
+                    restam = restam.filter { it.url != h.url }
+                    continue
+                }
+                quotes.add(Quote(st.name, h.price, h.url, h.title, "codigo"))
+                break
+            }
+            if (quotes.isNotEmpty() || esgotado) break
             delay(400)
         }
 
-        if (quotes.isEmpty() && vistos.isNotEmpty()) quotes.addAll(pelaDescricao(st, vistos.values.toList(), m))
+        if (quotes.isEmpty() && !esgotado && vistos.isNotEmpty()) quotes.addAll(pelaDescricao(st, vistos.values.toList(), m))
 
         val now = System.currentTimeMillis()
         val melhor = quotes.maxOfOrNull { it.certeza } ?: 0
@@ -160,6 +182,7 @@ object PriceFetcher {
             melhor == 3 -> StoreStatus(true, now, "OK")
             melhor == 2 -> StoreStatus(true, now, "Pela descrição")
             melhor == 1 && p.allowSimilar -> StoreStatus(true, now, "Só anúncio parecido")
+            esgotado -> StoreStatus(false, now, "$INDISPONIVEL nesta loja")
             vistos.isNotEmpty() -> {
                 val perto = vistos.values.maxByOrNull { m.nota(it.title) }!!
                 val motivo = m.avaliar(perto.title, perto.card).motivo.ifBlank { "código não confirmado" }
@@ -310,11 +333,12 @@ object PriceFetcher {
         if (id != null) tentar { MercadoLivre.viaApi(id) }?.let { return it }
 
         val falhas = ArrayList<String>()
+        var esgotado = false
         for (naveg in listOf(false, true)) {
             try {
                 val pg = PriceParser.lerPagina(if (naveg) naveg(url) else Http.get(url), m)
                 if (pg.bloqueada) throw Bloqueada()
-                if (pg.indisponivel) throw IOException("Produto indisponível nesta loja")
+                if (pg.indisponivel) throw Indisponivel()
                 val preco = pg.preco ?: throw IOException("Preço não encontrado. Página aberta: \"" + pg.titulo.take(50) + "\"")
                 // link que redirecionou para a página inicial, uma categoria ou outro item
                 if (pg.titulo.isNotBlank() && !m.temCodigoEm(pg.identificacao) && m.nota(pg.titulo) < 0.3) {
@@ -323,9 +347,11 @@ object PriceFetcher {
                 return preco to pg.titulo
             } catch (e: Exception) {
                 if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                if (e is Indisponivel) esgotado = true
                 falhas.add(erro(e))
             }
         }
+        if (esgotado) throw Indisponivel()
         // mostra o resultado das duas tentativas: ajuda a separar bloqueio, falta de rede e página diferente
         val unicas = falhas.distinct()
         throw IOException(if (unicas.size == 2) "direto: " + unicas[0] + " | navegador: " + unicas[1] else unicas.first())

@@ -86,7 +86,7 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit, onLer: (String
     val base: Double? = when (p.compare) {
         "media" -> media
         "menor" -> if (precos.isEmpty()) null else precos.min()
-        else -> cur?.price
+        else -> precos.lastOrNull()
     }
     val gatilho = if (base == null) null else base * (1 - p.alertPct / 100.0)
     val baseRotulo = when (p.compare) {
@@ -119,7 +119,7 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit, onLer: (String
                     val ch = p.changePct
                     if (ch != null) Pill(Fmt.pct(ch), tone.bg, tone.fg)
                 }
-                if (cur == null) {
+                if (cur == null && !p.semOferta) {
                     Spacer(Modifier.height(6.dp))
                     Text("Aguardando a primeira leitura", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
                     val err = p.lastError
@@ -129,8 +129,20 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit, onLer: (String
                         Text("Toque em Verificar agora para buscar o preço.", fontSize = 13.sp, color = Pal.Muted)
                     }
                 } else {
-                    Text(Fmt.money(cur.price), fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
-                    Text(cur.store + " · lido em " + Fmt.time(cur.time), fontSize = 13.sp, color = Pal.Muted)
+                    if (cur != null) {
+                        Text(Fmt.money(cur.price), fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
+                        Text(cur.store + " · lido em " + Fmt.time(cur.time), fontSize = 13.sp, color = Pal.Muted)
+                    } else {
+                        Text("Sem oferta disponível", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                        val ult = p.history.last()
+                        Text(
+                            "Busca de " + Fmt.time(p.lastCheck) + ". Último preço visto: " + Fmt.money(ult.price) + " (" + ult.store + ", " + Fmt.day(ult.time) + ")",
+                            fontSize = 13.sp, color = Pal.Muted, lineHeight = 19.sp
+                        )
+                        val err = p.lastError
+                        if (err != null) Text(err, fontSize = 12.sp, color = Pal.UpFg, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp))
+                    }
+                    if (p.history.isEmpty()) return@AppCard
                     Spacer(Modifier.height(12.dp))
                     PriceChart(precos, p.lowest?.price, Modifier.fillMaxWidth().height(140.dp))
                     Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -515,7 +527,7 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit, onLer: (String
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(Fmt.time(h.time), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                if (idx == 0) {
+                                if (idx == 0 && cur != null && cur.store == h.store && cur.price == h.price) {
                                     Spacer(Modifier.size(6.dp))
                                     Pill("atual", Pal.GoodBg, Pal.GoodFg)
                                 }
