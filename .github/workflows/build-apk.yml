@@ -5,12 +5,33 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
+concurrency:
+  group: gerar-apk
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - name: Baixar o código
         uses: actions/checkout@v4
+
+      # A versão vem do primeiro "## x.y.z" de historico.txt; o versionCode são os minutos desde 1970 (sempre cresce)
+      - name: Definir versão e novidades
+        run: |
+          set -e
+          ARQ=app/src/main/assets/historico.txt
+          VERSAO=$(tr -d '\r' < "$ARQ" | sed -n 's/^## *\([0-9][0-9.]*\).*/\1/p' | head -n 1)
+          if [ -z "$VERSAO" ]; then echo "::error::Nenhuma linha '## x.y.z' em $ARQ"; exit 1; fi
+          CODIGO=$(( $(date +%s) / 60 ))
+          echo "VERSION_NAME=$VERSAO" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$CODIGO" >> "$GITHUB_ENV"
+          tr -d '\r' < "$ARQ" | awk '/^## /{n++; next} n==1' > notas.md
+          printf '\nversionCode: %s\n' "$CODIGO" >> notas.md
+          cat notas.md
 
       - name: Java 17
         uses: actions/setup-java@v4
@@ -22,12 +43,51 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+          cache-disabled: true
 
+      - name: Guardar bibliotecas baixadas
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      # O Maven Central às vezes responde 429: tenta até 4 vezes, esperando cada vez mais
       - name: Compilar APK
-        run: gradle assembleRelease --no-daemon --stacktrace
+        run: |
+          for i in 1 2 3 4; do
+            if gradle assembleRelease --no-daemon --stacktrace; then exit 0; fi
+            if [ "$i" -lt 4 ]; then echo "Tentativa $i falhou; aguardando $((i * 30)) s"; sleep $((i * 30)); fi
+          done
+          exit 1
+
+      - name: Preparar APK e conferir assinatura
+        run: |
+          set -e
+          mkdir -p dist
+          cp "$(ls app/build/outputs/apk/release/*.apk | head -n 1)" dist/CacadorDePrecos.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          CERTS=$("$BT/apksigner" verify --print-certs dist/CacadorDePrecos.apk)
+          {
+            echo "### Caçador de Preços $VERSION_NAME"
+            echo "- versionCode: $VERSION_CODE"
+            echo "- Assinatura: $(echo "$CERTS" | grep -m 1 'SHA-256')"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Guardar APK
         uses: actions/upload-artifact@v4
         with:
           name: CacadorDePrecos-apk
-          path: app/build/outputs/apk/release/*.apk
+          path: dist/CacadorDePrecos.apk
+
+      - name: Publicar Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION_NAME }}-${{ env.VERSION_CODE }}
+          name: Caçador de Preços ${{ env.VERSION_NAME }}
+          body_path: notas.md
+          files: dist/CacadorDePrecos.apk
+          fail_on_unmatched_files: true
+          make_latest: true
