@@ -12,6 +12,13 @@ data class PricePoint(
     val how: String = ""
 )
 
+/** Identifica um anúncio sem os parâmetros de rastreio do endereço. */
+fun chaveAnuncio(url: String, title: String): String {
+    val u = url.substringBefore('?').substringBefore('#').trimEnd('/').lowercase()
+    // endereço de propaganda muda a cada busca: usa o título
+    return if (u.contains("//click") || u.contains("/mclics") || u.contains("/sspa/")) "t:" + Txt.slug(title) else u
+}
+
 /** Link de uma loja para acompanhar um produto (fonte cadastrada). */
 data class ProductLink(
     val store: String,
@@ -49,7 +56,9 @@ data class Product(
     /** Preços encontrados na última busca, um por loja, do menor para o maior. */
     val offers: List<PricePoint> = emptyList(),
     /** Resultado da última leitura de cada link cadastrado (endereço -> mensagem). */
-    val linkMsgs: Map<String, String> = emptyMap()
+    val linkMsgs: Map<String, String> = emptyMap(),
+    /** Anúncios que o usuário marcou como "não é este produto" (ver [chaveAnuncio]). */
+    val recusados: Set<String> = emptySet()
 ) {
     val current: PricePoint? get() = history.lastOrNull()
 

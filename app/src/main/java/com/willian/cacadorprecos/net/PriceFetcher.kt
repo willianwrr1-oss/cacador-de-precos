@@ -5,6 +5,8 @@ import com.willian.cacadorprecos.data.Settings
 import com.willian.cacadorprecos.data.StoreDef
 import com.willian.cacadorprecos.data.StoreStatus
 import com.willian.cacadorprecos.data.Stores
+import com.willian.cacadorprecos.data.Fmt
+import com.willian.cacadorprecos.data.chaveAnuncio
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -107,8 +109,12 @@ object PriceFetcher {
             }
         }
 
-        val aceitos = quotes.filter { !it.similar || p.allowSimilar }
-        Result(semDestoantes(aceitos), status, linkMsgs)
+        val aceitos = quotes.filter { (!it.similar || p.allowSimilar) && (it.como == "link" || chaveAnuncio(it.url, it.title) !in p.recusados) }
+        val bons = semDestoantes(aceitos, p)
+        for (q in aceitos - bons.toSet()) {
+            status[q.store] = StoreStatus(false, System.currentTimeMillis(), Fmt.money(q.price) + " ignorado, baixo demais para este produto: \"" + q.title.take(60) + "\"")
+        }
+        Result(bons, status, linkMsgs)
     }
 
     private suspend fun protegido(bloco: suspend () -> Leitura): Leitura =
@@ -129,7 +135,7 @@ object PriceFetcher {
 
         for (q in m.consultas()) {
             val hits = try {
-                lerBusca(st, s, q)
+                lerBusca(st, s, q).filter { chaveAnuncio(it.url, it.title) !in p.recusados }
             } catch (e: Bloqueada) {
                 bloqueio = true
                 break // insistir em outra pesquisa não adianta
@@ -345,17 +351,34 @@ object PriceFetcher {
 
     /** Menor preço, sem contar os que destoam muito dos outros (anúncio de peça ou isca). */
     private fun menorConfiavel(hits: List<PriceParser.Hit>): PriceParser.Hit? {
-        if (hits.isEmpty()) return null
-        val med = mediana(hits.map { it.price })
-        return hits.filter { hits.size < 3 || it.price >= med * 0.45 }.minByOrNull { it.price }
+        val piso = piso(hits.map { it.price })
+        return hits.filter { it.price >= piso }.minByOrNull { it.price }
     }
 
-    /** Entre lojas, descarta preço muito abaixo dos demais; link cadastrado sempre fica. */
-    private fun semDestoantes(qs: List<Quote>): List<Quote> {
-        if (qs.size < 3) return qs
-        val firmes = qs.filter { it.certeza == 3 }.ifEmpty { qs }
-        val med = mediana(firmes.map { it.price })
-        return qs.filter { it.como == "link" || it.price >= med * 0.4 }
+    /**
+     * Abaixo de que valor um preço é suspeito. Com 3 ou mais, compara com o do meio;
+     * com 2, só desconfia quando um custa menos de 35% do outro.
+     */
+    private fun piso(v: List<Double>): Double = when {
+        v.size >= 3 -> mediana(v) * 0.45
+        v.size == 2 -> v.max() * 0.35
+        else -> 0.0
+    }
+
+    /**
+     * Tira o que custa bem menos que o produto. A referência é o preço dos links e o que o usuário leu;
+     * sem eles, os preços desta busca; com um só preço, o histórico. Link cadastrado sempre fica.
+     */
+    private fun semDestoantes(qs: List<Quote>, p: Product): List<Quote> {
+        val certos = qs.filter { it.como == "link" }.map { it.price } + p.offers.filter { it.how == "manual" }.map { it.price }
+        val firmes = qs.filter { it.certeza == 3 }.ifEmpty { qs }.map { it.price }
+        val piso = when {
+            certos.isNotEmpty() -> mediana(certos) * 0.45
+            firmes.size >= 2 -> piso(firmes)
+            p.history.size >= 3 -> mediana(p.history.map { it.price }) * 0.35
+            else -> 0.0
+        }
+        return qs.filter { it.como == "link" || it.price >= piso }
     }
 
     private fun mediana(v: List<Double>): Double = v.sorted()[v.size / 2]

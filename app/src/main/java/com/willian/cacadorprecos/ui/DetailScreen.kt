@@ -46,9 +46,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.willian.cacadorprecos.data.AppState
 import com.willian.cacadorprecos.data.Fmt
+import com.willian.cacadorprecos.data.PricePoint
 import com.willian.cacadorprecos.data.ProductLink
 import com.willian.cacadorprecos.data.Repo
 import com.willian.cacadorprecos.data.Stores
+import com.willian.cacadorprecos.data.chaveAnuncio
 import com.willian.cacadorprecos.net.Matcher
 import com.willian.cacadorprecos.net.PriceParser
 import com.willian.cacadorprecos.work.Scheduler
@@ -67,6 +69,7 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit, onLer: (String
     var erroLink by remember { mutableStateOf<String?>(null) }
     var editando by remember { mutableStateOf<String?>(null) }
     var confirmarRemover by remember { mutableStateOf(false) }
+    var naoE by remember { mutableStateOf<PricePoint?>(null) }
     var confirmarLimpar by remember { mutableStateOf(false) }
     var descEd by remember(id) { mutableStateOf(p.name) }
     var modEd by remember(id) { mutableStateOf(p.model) }
@@ -188,6 +191,12 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit, onLer: (String
                                     Text(
                                         conf, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                                         color = if (o.how == "descricao" || o.how == "parecido") Pal.UpFg else Pal.GoodFg
+                                    )
+                                }
+                                if (o.how != "link") {
+                                    Text(
+                                        "Não é este produto", fontSize = 12.sp, color = Pal.Danger, fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.clickable { naoE = o }.padding(top = 6.dp, bottom = 6.dp, end = 12.dp)
                                     )
                                 }
                             }
@@ -512,6 +521,14 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit, onLer: (String
                                 }
                             }
                             Text(h.store, fontSize = 12.sp, color = Pal.Muted)
+                            if (h.title.isNotBlank()) {
+                                Text(h.title, fontSize = 11.sp, color = Pal.Muted, lineHeight = 15.sp, maxLines = 2)
+                            }
+                            Text(
+                                "Excluir leitura", fontSize = 12.sp, color = Pal.Danger,
+                                modifier = Modifier.clickable { Repo.descartar(id) { it.time == h.time && it.price == h.price && it.store == h.store } }
+                                    .padding(top = 6.dp, bottom = 6.dp, end = 12.dp)
+                            )
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text(Fmt.money(h.price), fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -574,6 +591,27 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit, onLer: (String
                 Text("Excluir produto", color = Pal.Danger, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             }
         }
+    }
+
+    val errado = naoE
+    if (errado != null) {
+        AlertDialog(
+            onDismissRequest = { naoE = null },
+            title = { Text("Não é este produto?") },
+            text = {
+                Text(
+                    "\"" + errado.title + "\"\n\nO anúncio deixa de ser aceito, e as leituras e os alertas dele são apagados."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val k = chaveAnuncio(errado.url, errado.title)
+                    Repo.descartar(id, setOf(k)) { chaveAnuncio(it.url, it.title) == k }
+                    naoE = null
+                }) { Text("Recusar anúncio", color = Pal.Danger) }
+            },
+            dismissButton = { TextButton(onClick = { naoE = null }) { Text("Cancelar") } }
+        )
     }
 
     if (confirmarLimpar) {

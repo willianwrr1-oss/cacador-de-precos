@@ -63,6 +63,26 @@ object Repo {
 
     fun markAlertsRead() = update { s -> s.copy(alerts = s.alerts.map { it.copy(unread = false) }) }
 
+    /** Tira do produto as leituras que não servem: histórico, menor preço, ofertas e os alertas que elas geraram. */
+    fun descartar(id: String, recusar: Set<String> = emptySet(), ruim: (PricePoint) -> Boolean) = update { s ->
+        val p = s.products.firstOrNull { it.id == id } ?: return@update s
+        val fora = (p.history + p.offers + listOfNotNull(p.lowest)).filter(ruim)
+        if (fora.isEmpty() && recusar.isEmpty()) return@update s
+        val valores = fora.map { Fmt.money(it.price) }.toSet()
+        val hist = p.history.filterNot(ruim)
+        val np = p.copy(
+            history = hist,
+            offers = p.offers.filterNot(ruim),
+            lowest = if (p.lowest != null && ruim(p.lowest)) hist.minByOrNull { it.price } else p.lowest,
+            lastAlertPrice = if (fora.any { it.price == p.lastAlertPrice }) null else p.lastAlertPrice,
+            recusados = p.recusados + recusar
+        )
+        s.copy(
+            products = s.products.map { if (it.id == id) np else it },
+            alerts = s.alerts.filterNot { a -> a.productId == id && valores.any { a.text.contains(it) } }
+        )
+    }
+
     fun clearProductHistory(id: String) = editProduct(id) {
         it.copy(history = emptyList(), lowest = null, lastAlertPrice = null, lastError = null, offers = emptyList())
     }
@@ -128,6 +148,7 @@ object Repo {
         o.put("reg", p.searchRegistered)
         o.put("open", p.searchOpen)
         o.put("similar", p.allowSimilar)
+        o.put("rec", JSONArray().also { a -> p.recusados.forEach { a.put(it) } })
         o.put("lmsg", JSONObject().also { j -> p.linkMsgs.forEach { (k, v) -> j.put(k, v) } })
         o.put("paused", p.paused)
         o.put("links", JSONArray().also { a ->
@@ -155,6 +176,7 @@ object Repo {
         searchRegistered = o.optBoolean("reg", true),
         searchOpen = o.optBoolean("open", true),
         allowSimilar = o.optBoolean("similar", false),
+        recusados = o.optJSONArray("rec")?.let { a -> (0 until a.length()).map { a.optString(it) }.toSet() } ?: emptySet(),
         linkMsgs = o.optJSONObject("lmsg")?.let { j ->
             val m = HashMap<String, String>()
             val ks = j.keys()

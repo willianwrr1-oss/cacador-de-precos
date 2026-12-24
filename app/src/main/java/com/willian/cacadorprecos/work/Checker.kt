@@ -6,6 +6,8 @@ import com.willian.cacadorprecos.data.Fmt
 import com.willian.cacadorprecos.data.PricePoint
 import com.willian.cacadorprecos.data.Product
 import com.willian.cacadorprecos.data.Repo
+import com.willian.cacadorprecos.net.Matcher
+import com.willian.cacadorprecos.net.Nivel
 import com.willian.cacadorprecos.net.PriceFetcher
 import java.util.Calendar
 
@@ -36,6 +38,14 @@ object Checker {
     }
 
     private suspend fun checkOne(ctx: Context, id: String) {
+        // leituras antigas que a regra atual não aceitaria (peça, outro modelo) saem do histórico
+        Repo.state.value.products.firstOrNull { it.id == id }?.let { p ->
+            val m = Matcher(p.name, p.model, p.codes)
+            Repo.descartar(id) {
+                it.how != "link" && it.how != "manual" && it.title.isNotBlank() && p.links.none { l -> l.url == it.url } &&
+                    m.avaliar(it.title).nivel == Nivel.NAO
+            }
+        }
         val before = Repo.state.value
         val p0 = before.products.firstOrNull { it.id == id } ?: return
         val res = PriceFetcher.fetch(p0, before.settings)

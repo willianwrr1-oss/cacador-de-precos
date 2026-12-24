@@ -117,6 +117,7 @@ class Matcher(desc: String, model: String, extraCodes: String = "") {
 
         pal.firstOrNull { it in USADO && it !in doCadastro }?.let { return nao("produto usado ou de vitrine") }
         if (acessorio(t, pal, doCadastro, achado?.range?.first)) return nao("acessório ou peça")
+        outroItem(t, pal, doCadastro)?.let { return nao("começa com \"$it\": peça ou outro produto") }
         if (kitVarios(t)) return nao("kit com várias unidades")
 
         val mt = medidasDe(t)
@@ -135,7 +136,7 @@ class Matcher(desc: String, model: String, extraCodes: String = "") {
                 return nao("falta a versão cadastrada")
             }
             // código curto (A15, S23...) sozinho não basta: a descrição também precisa bater
-            if (curto && nota < 0.4) return nao("código curto e descrição diferente")
+            if (curto && nota < 0.3) return nao("código curto e descrição diferente")
             return Avaliacao(Nivel.CODIGO, nota)
         }
 
@@ -216,12 +217,39 @@ class Matcher(desc: String, model: String, extraCodes: String = "") {
         return false
     }
 
+    /**
+     * Em anúncio, o que está à venda vem no começo do título: "Grade traseira ar condicionado LP1419IVSM"
+     * vende a grade. Antes do nome do produto só podem vir marca, código, número, palavras do cadastro
+     * ou de propaganda. Devolve a palavra estranha, se houver.
+     */
+    private fun outroItem(t: String, pal: List<String>, meu: Set<String>): String? {
+        var semCodigo = t
+        for ((c, r) in regexCodigos) {
+            // "iPhone 15", "S23": o código é o próprio nome do produto; "LP1419IVSM" só o identifica
+            val ehNome = compacto(c).length < 7 || Regex("[a-z]{3,}[\\s-]*\\d{1,3}").matches(c)
+            semCodigo = r.replace(semCodigo, if (ehNome) " $NOME " else " ")
+        }
+        semCodigo = tirarMedidas(semCodigo).replace(Regex("\\([^)]*\\)"), " ")
+        val meusTipos = meu.filter { it in TIPOS }
+        for (w in palavrasDe(semCodigo)) {
+            if (w == NOME) return null
+            if (w in meu && w !in FRACAS && w !in MARCAS) return null // chegou ao nome do produto
+            if (w in MARCAS || w in meu || w in ABRE_TITULO || w in ENCHIMENTO || w.any { it.isDigit() } || w.length < 2) continue
+            if (w in FRACAS || (w.dropLast(1) + "o") in FRACAS) continue
+            // "Celular Samsung Galaxy" quando o cadastro diz só "Samsung Galaxy"
+            if (w in TIPOS && meusTipos.isEmpty()) continue
+            return w
+        }
+        return null
+    }
+
     private fun kitVarios(t: String): Boolean {
         val re = Regex("^\\s*(kit|combo|conjunto)\\s+(c/|com|de)?\\s*([2-9]|\\d{2})\\b|\\b([2-9]|\\d{2})\\s*(unidades|unids?|un|pecas|pcs)\\b")
         return re.containsMatchIn(t) && !re.containsMatchIn(descN)
     }
 
     companion object {
+        private const val NOME = "zznomezz"
         private val STOP = setOf(
             "de", "da", "do", "das", "dos", "com", "para", "em", "um", "uma", "por", "sem", "e", "o", "a", "os", "as", "no", "na", "c", "p"
         )
@@ -246,9 +274,21 @@ class Matcher(desc: String, model: String, extraCodes: String = "") {
             "carregador", "adaptador", "filtro", "copo", "mangueira", "bocal", "chicote", "fonte", "bateria",
             "acessorio", "bolsa", "estojo", "tampa", "parafuso", "controle", "placa", "motor", "compressor", "sensor",
             "ventoinha", "turbina", "manual", "tubo", "duto", "borracha", "correia", "resistencia", "botao", "gabinete",
-            "display", "tela", "almofada", "espuma", "pulseira", "haste", "helice", "cesto", "vedacao"
+            "display", "tela", "grade", "carcaca", "painel", "rodizio", "exaustor", "evaporador", "condensador", "engrenagem", "puxador", "almofada", "espuma", "pulseira", "haste", "helice", "cesto", "vedacao"
         ).map { sing(it) }.toSet()
         private val ABERTURA = setOf("kit", "par", "jogo", "conjunto", "novo", "nova", "original", "1", "2", "3", "4", "5", "10")
+        /** Palavras que podem abrir um título sem mudar o que está à venda. */
+        private val ABRE_TITULO = setOf(
+            "aparelho", "equipamento", "eletrodomestico", "linha", "super", "mega", "black", "friday", "natal", "exclusivo",
+            "exclusiva", "imperdivel", "top", "the", "new", "sistema", "kit", "conjunto", "combo", "eletroportatil", "gamer", "btu"
+        )
+        /** Tipos de produto: se o cadastro tem um e o anúncio começa com outro, não é o mesmo item. */
+        private val TIPOS = setOf(
+            "celular", "notebook", "tv", "condicionado", "fone", "geladeira", "inalador", "maquina", "fryer", "console", "monitor", "tablet",
+            "relogio", "smartwatch", "computador", "impressora", "camera", "caixa", "fogao", "cooktop", "microonda", "aspirador",
+            "ventilador", "climatizador", "aquecedor", "purificador", "cafeteira", "liquidificador", "batedeira", "furadeira",
+            "parafusadeira", "freezer", "adega", "lavadora", "secadora", "projetor", "teclado", "mouse", "roteador", "cadeira"
+        )
         private val EXCLUSIVOS = listOf(
             setOf("portatil", "split", "janela", "cassete", "multisplit"),
             setOf("gas", "inducao", "cooktop"),

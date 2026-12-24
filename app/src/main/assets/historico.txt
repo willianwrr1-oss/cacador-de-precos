@@ -1,3 +1,9 @@
+## 1.9.2 - 24/12/2026
+- Peças não passam mais como o produto: o app confere o que está sendo vendido no começo do título (ex.: "Grade traseira ar condicionado LP1419IVSM" é recusado)
+- Segunda trava pelo preço: valor muito abaixo dos links cadastrados, das outras lojas ou do histórico é ignorado, com o motivo na aba Fontes
+- Novo "Não é este produto" em cada preço encontrado: o anúncio não volta mais
+- Novo "Excluir leitura" no histórico; leituras antigas de peças e de outros modelos são apagadas na próxima verificação
+
 ## 1.9.1 - 24/12/2026
 - Corrigida a mensagem "A loja bloqueou a leitura automática", que aparecia também quando a página não abria por falta de rede ou economia de bateria
 - Cada link que falha mostra o motivo das duas tentativas: leitura direta e navegador
