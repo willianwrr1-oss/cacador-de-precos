@@ -40,7 +40,60 @@ object Stores {
     private val GERAL = setOf("eletro", "outros", "movel")
     private val TODAS = setOf("eletro", "outros", "movel", "remedio")
 
-    val ALL: List<StoreDef> = listOf(
+    /** Lojas incluídas pelo usuário (atualizadas pelo [Repo] a cada mudança nos ajustes). */
+    @Volatile
+    private var extras: List<StoreDef> = emptyList()
+
+    val ALL: List<StoreDef> get() = FIXAS.filter { !it.web } + extras + FIXAS.filter { it.web }
+
+    fun definirLojas(lista: List<CustomStore>) {
+        extras = lista.mapNotNull { def(it) }
+    }
+
+    private fun def(c: CustomStore): StoreDef? {
+        val host = hostDe(c.search) ?: return null
+        val busca = { q: String -> preencher(c.search, q) }
+        // endereço no padrão das lojas VTEX: o catálogo da própria loja responde com preço e estoque
+        val api: ((String) -> String)? =
+            if (c.search.contains("map=ft")) { q -> vtex(URI(c.search.replace(MARCA, "x")).host, q) } else null
+        return StoreDef(c.name, host, busca, apiUrl = api, tipos = c.tipos)
+    }
+
+    private fun preencher(modelo: String, q: String): String {
+        val i = modelo.indexOf('?')
+        val caminho = if (i < 0) modelo else modelo.substring(0, i)
+        val consulta = if (i < 0) "" else modelo.substring(i)
+        return caminho.replace(MARCA, Txt.enc(q).replace("+", "%20")) + consulta.replace(MARCA, Txt.enc(q))
+    }
+
+    private fun hostDe(url: String): String? = try {
+        URI(url.trim().replace(MARCA, "x")).host?.lowercase()?.removePrefix("www.")
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * Transforma o endereço de uma página de resultados em modelo de busca: descobre a palavra
+     * pesquisada no parâmetro (_q, q, termo...) e troca por {busca}. Nulo se não der para saber.
+     */
+    fun modeloDe(url: String): String? {
+        val u = url.trim()
+        if (!u.startsWith("https://") && !u.startsWith("http://") || u.contains(' ') || hostDe(u) == null) return null
+        if (u.contains(MARCA)) return u
+        val termo = Regex("[?&](_q|q|k|s|w|term|termo|query|search|busca|keyword|text|ft|palavra|termoPesquisa|search_query)=([^&#]+)")
+            .find(u)?.groupValues?.get(2) ?: return null
+        val esc = Regex.escape(termo)
+        // só trechos inteiros: valor de parâmetro ou pedaço do caminho
+        return Regex("(?<=[=/])$esc(?=$|[&#/?])", RegexOption.IGNORE_CASE).replace(u.substringBefore('#'), MARCA)
+    }
+
+    /** O nome ou o endereço já pertencem a outra loja? */
+    fun repetida(nome: String, url: String): Boolean {
+        val host = hostDe(url)
+        return ALL.any { Txt.norm(it.name) == Txt.norm(nome.trim()) || !it.web && it.host.removePrefix("www.") == host }
+    }
+
+    private val FIXAS: List<StoreDef> = listOf(
         StoreDef(
             "Amazon", "amazon.com.br",
             { q -> "https://www.amazon.com.br/s?k=" + Txt.enc(q) },
@@ -140,10 +193,11 @@ object Stores {
             return null
         }
         val host = u.host?.lowercase() ?: return null
-        val dono = CONFIAVEIS.entries.firstOrNull { host == it.key || host.endsWith("." + it.key) } ?: return null
+        val dono = (CONFIAVEIS + extras.associate { it.host to it.name }).entries
+            .firstOrNull { host == it.key || host.endsWith("." + it.key) } ?: return null
         val cam = (u.path ?: "").lowercase()
         // site do fabricante: só a versão brasileira
-        if (!dono.key.endsWith(".br") && dono.key != "magalu.com" && dono.key != "panvel.com" && !Regex("^/(br|pt-br|pt/br|br/pt)(/|$)").containsMatchIn(cam)) return null
+        if (extras.none { it.host == dono.key } && !dono.key.endsWith(".br") && dono.key != "magalu.com" && dono.key != "panvel.com" && !Regex("^/(br|pt-br|pt/br|br/pt)(/|$)").containsMatchIn(cam)) return null
         if (cam.length < 6 || Regex("/(busca|search|s|blog|reviews?|lista|c|categoria|ajuda|noticias?)(/|$)").containsMatchIn(cam)) return null
         if (host.startsWith("lista.") || host.startsWith("blog.")) return null
         return dono.value

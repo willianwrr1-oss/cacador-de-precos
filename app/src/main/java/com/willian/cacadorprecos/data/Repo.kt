@@ -42,11 +42,13 @@ object Repo {
         } catch (e: Exception) {
             AppState()
         }
+        Stores.definirLojas(_state.value.settings.customStores)
     }
 
     @Synchronized
     fun update(block: (AppState) -> AppState) {
         val novo = block(_state.value)
+        if (novo.settings.customStores !== _state.value.settings.customStores) Stores.definirLojas(novo.settings.customStores)
         _state.value = novo
         save(novo)
     }
@@ -238,6 +240,11 @@ object Repo {
                 .put("notif", st.notifications).put("quiet", st.quiet).put("open", st.openSearch)
                 .put("off", JSONArray().also { a -> st.disabledStores.forEach { a.put(it) } })
                 .put("lastRun", st.lastRun)
+                .put("lojas", JSONArray().also { a ->
+                    st.customStores.forEach { c ->
+                        a.put(JSONObject().put("n", c.name).put("u", c.search).put("t", c.tipos.joinToString(",")))
+                    }
+                })
                 .put("urls", JSONObject().also { u -> st.storeUrls.forEach { (k, v) -> u.put(k, v) } })
         )
         val ss = JSONObject()
@@ -277,7 +284,10 @@ object Repo {
                 quiet = so.optBoolean("quiet", false),
                 openSearch = so.optBoolean("open", true),
                 disabledStores = off,
-                lastRun = so.optLong("lastRun")
+                lastRun = so.optLong("lastRun"),
+                customStores = so.optJSONArray("lojas").objs {
+                    CustomStore(it.optString("n"), it.optString("u"), it.optString("t").split(",").filter { t -> t.isNotBlank() }.toSet())
+                }
             )
         }
         val status = HashMap<String, StoreStatus>()

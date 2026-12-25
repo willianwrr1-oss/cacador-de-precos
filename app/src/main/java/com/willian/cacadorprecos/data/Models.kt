@@ -108,6 +108,13 @@ data class AlertItem(
     val unread: Boolean
 )
 
+/** Loja incluída pelo usuário. [search] é o endereço de busca, com {busca} no lugar do produto. */
+data class CustomStore(
+    val name: String,
+    val search: String,
+    val tipos: Set<String>
+)
+
 data class Settings(
     val intervalMin: Int = 180,
     val defaultPct: Int = 5,
@@ -117,7 +124,8 @@ data class Settings(
     val disabledStores: Set<String> = emptySet(),
     /** Endereço de busca editado pelo usuário, por loja. {busca} é trocado pelo produto. */
     val storeUrls: Map<String, String> = emptyMap(),
-    val lastRun: Long = 0L
+    val lastRun: Long = 0L,
+    val customStores: List<CustomStore> = emptyList()
 )
 
 data class StoreStatus(

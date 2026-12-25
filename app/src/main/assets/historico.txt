@@ -1,3 +1,7 @@
+## 1.11.0 - 25/12/2026
+- Fontes: botão "Adicionar loja", com nome, endereço de pesquisa e categorias; a loja incluída pode ser excluída
+- Texto da busca livre corrigido na tela Fontes
+
 ## 1.10.0 - 24/12/2026
 - Categorias no cadastro: Eletro, Remédio, Móvel e Outros, cada uma com seus campos e regras; campo em branco não é conferido
 - Remédio confere dosagem, forma e quantidade, com opção de aceitar genérico, e não usa preço de clube ou assinante

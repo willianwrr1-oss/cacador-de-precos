@@ -33,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.willian.cacadorprecos.data.AppState
+import com.willian.cacadorprecos.data.CustomStore
+import com.willian.cacadorprecos.net.Categorias
 import com.willian.cacadorprecos.data.Fmt
 import com.willian.cacadorprecos.data.ProductLink
 import com.willian.cacadorprecos.data.Repo
@@ -45,6 +47,7 @@ fun SourcesScreen(state: AppState) {
     val s = state.settings
     var dialogo by remember { mutableStateOf(false) }
     var editarLoja by remember { mutableStateOf<String?>(null) }
+    var novaLoja by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Header(
@@ -109,6 +112,13 @@ fun SourcesScreen(state: AppState) {
                     Rule()
                 }
                 TextButton(
+                    onClick = { novaLoja = true },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                ) {
+                    Text("+ Adicionar loja", color = Pal.Teal, fontWeight = FontWeight.Bold)
+                }
+                Rule()
+                TextButton(
                     onClick = { dialogo = true },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 ) {
@@ -126,7 +136,7 @@ fun SourcesScreen(state: AppState) {
                 )
                 Spacer(Modifier.size(8.dp))
                 Text(
-                    "A busca livre pesquisa na web e abre só páginas de uma lista fixa de grandes lojas (Leroy Merlin, Carrefour, Ponto, Extra, Pichau, Drogasil e outras). Sites desconhecidos nunca são abertos.",
+                    "A busca livre pesquisa na web e abre páginas de grandes lojas e das que você incluir. Outros sites só entram nos produtos com \"Busca aberta\" ligada, marcados como não verificados.",
                     fontSize = 12.sp, color = Pal.Muted, lineHeight = 18.sp
                 )
             }
@@ -160,6 +170,18 @@ fun SourcesScreen(state: AppState) {
                         "Padrão: " + Stores.defaultTemplate(lojaEd),
                         fontSize = 11.sp, color = Pal.Muted, lineHeight = 15.sp
                     )
+                    if (s.customStores.any { it.name == lojaEd.name }) {
+                        TextButton(onClick = {
+                            Repo.setSettings { c ->
+                                c.copy(
+                                    customStores = c.customStores.filter { it.name != lojaEd.name },
+                                    storeUrls = c.storeUrls - lojaEd.name,
+                                    disabledStores = c.disabledStores - lojaEd.name
+                                )
+                            }
+                            editarLoja = null
+                        }) { Text("Excluir loja", color = Pal.Danger) }
+                    }
                     if (s.storeUrls.containsKey(lojaEd.name)) {
                         TextButton(onClick = {
                             Repo.setSettings { it.copy(storeUrls = it.storeUrls - lojaEd.name) }
@@ -185,6 +207,61 @@ fun SourcesScreen(state: AppState) {
                 }) { Text("Salvar", color = Pal.Teal, fontWeight = FontWeight.Bold) }
             },
             dismissButton = { TextButton(onClick = { editarLoja = null }) { Text("Cancelar") } }
+        )
+    }
+
+    if (novaLoja) {
+        var nome by remember { mutableStateOf("") }
+        var endereco by remember { mutableStateOf("") }
+        var tipos by remember { mutableStateOf(setOf<String>()) }
+        var erro by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { novaLoja = false },
+            title = { Text("Adicionar loja") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        "No site da loja, pesquise um produto qualquer, copie o endereço da página de resultados e cole aqui.",
+                        fontSize = 13.sp, color = Pal.FlatFg, lineHeight = 18.sp
+                    )
+                    Spacer(Modifier.size(10.dp))
+                    OutlinedTextField(
+                        value = nome, onValueChange = { nome = it; erro = null },
+                        singleLine = true, label = { Text("Nome da loja") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = endereco, onValueChange = { endereco = it; erro = null },
+                        minLines = 2, maxLines = 4, label = { Text("Endereço da pesquisa") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.size(8.dp))
+                    Text("Pesquisar nesta loja produtos de", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Categorias.NOMES.forEach { (k, rotulo) ->
+                        SwitchRow(rotulo, null, k in tipos, { on -> tipos = if (on) tipos + k else tipos - k; erro = null })
+                    }
+                    val msg = erro
+                    if (msg != null) Text(msg, color = Pal.Danger, fontSize = 13.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val modelo = Stores.modeloDe(endereco)
+                    if (nome.isBlank()) {
+                        erro = "Informe o nome da loja"
+                    } else if (modelo == null || !modelo.contains(Stores.MARCA)) {
+                        erro = "Não reconheci a palavra pesquisada. Troque-a por {busca} no endereço."
+                    } else if (Stores.repetida(nome, modelo)) {
+                        erro = "Essa loja já está na lista"
+                    } else if (tipos.isEmpty()) {
+                        erro = "Ligue pelo menos uma categoria"
+                    } else {
+                        Repo.setSettings { it.copy(customStores = it.customStores + CustomStore(nome.trim(), modelo, tipos)) }
+                        novaLoja = false
+                    }
+                }) { Text("Adicionar", color = Pal.Teal, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { novaLoja = false }) { Text("Cancelar") } }
         )
     }
 
