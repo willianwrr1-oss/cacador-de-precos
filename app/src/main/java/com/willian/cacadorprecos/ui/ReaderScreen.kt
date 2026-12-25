@@ -1,6 +1,7 @@
 package com.willian.cacadorprecos.ui
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -40,8 +41,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.willian.cacadorprecos.data.AppState
+import com.willian.cacadorprecos.data.ProductLink
+import com.willian.cacadorprecos.data.Repo
 import com.willian.cacadorprecos.data.Stores
 import com.willian.cacadorprecos.net.Matcher
+import com.willian.cacadorprecos.net.Nivel
 import com.willian.cacadorprecos.net.PriceParser
 import com.willian.cacadorprecos.work.Checker
 import kotlinx.coroutines.Dispatchers
@@ -94,6 +98,10 @@ fun ReaderScreen(state: AppState, id: String, url: String, onBack: () -> Unit) {
 
     fun ler() {
         if (lendo || p == null) return
+        if (Uri.parse(web.url ?: url).host.orEmpty().contains("google.")) {
+            Toast.makeText(ctx, "Abra o anúncio no site da loja antes de usar o preço.", Toast.LENGTH_LONG).show()
+            return
+        }
         lendo = true
         web.evaluateJavascript("(function(){return document.documentElement.outerHTML;})()") { raw ->
             val u = web.url ?: url
@@ -101,9 +109,9 @@ fun ReaderScreen(state: AppState, id: String, url: String, onBack: () -> Unit) {
                 val r = withContext(Dispatchers.Default) {
                     try {
                         val html = JSONTokener(raw).nextValue() as? String ?: ""
-                        val m = Matcher(p.name, p.model, p.codes)
+                        val m = Matcher.de(p)
                         val pg = PriceParser.lerPagina(html, m)
-                        Lido(u, pg.titulo, pg.preco, m.temCodigoEm(pg.identificacao) || m.nota(pg.titulo) >= 0.6)
+                        Lido(u, pg.titulo, pg.preco, m.temCodigoEm(pg.identificacao) || m.avaliar(pg.titulo).nivel != Nivel.NAO)
                     } catch (e: Exception) {
                         Lido(u, "", null, false)
                     }
@@ -140,6 +148,7 @@ fun ReaderScreen(state: AppState, id: String, url: String, onBack: () -> Unit) {
             mutableStateOf(if (l.preco == null) "" else String.format(Locale("pt", "BR"), "%.2f", l.preco))
         }
         var erro by remember(l) { mutableStateOf(false) }
+        var acompanhar by remember(l) { mutableStateOf(true) }
         AlertDialog(
             onDismissRequest = { lido = null },
             title = { Text("Guardar este preço?") },
@@ -166,6 +175,7 @@ fun ReaderScreen(state: AppState, id: String, url: String, onBack: () -> Unit) {
                         },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                     )
+                    SwitchRow("Acompanhar este link", "O app volta a ler esta página nas próximas pesquisas", acompanhar, { acompanhar = it })
                 }
             },
             confirmButton = {
@@ -173,6 +183,12 @@ fun ReaderScreen(state: AppState, id: String, url: String, onBack: () -> Unit) {
                     val v = PriceParser.parseMoney(texto)
                     if (v == null) erro = true else {
                         Checker.registrarManual(ctx, id, Stores.nameFor(l.url), v, l.url, l.titulo)
+                        if (acompanhar && l.url.startsWith("http")) {
+                            Repo.editProduct(id) { pr ->
+                                if (pr.links.any { it.url == l.url }) pr
+                                else pr.copy(links = pr.links + ProductLink(Stores.nameFor(l.url), l.url))
+                            }
+                        }
                         Toast.makeText(ctx, "Preço guardado", Toast.LENGTH_SHORT).show()
                         lido = null
                         onBack()

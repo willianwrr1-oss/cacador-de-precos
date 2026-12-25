@@ -57,6 +57,9 @@ fun AddScreen(state: AppState, onClose: () -> Unit, onSaved: () -> Unit) {
     var pct by rememberSaveable { mutableStateOf(state.settings.defaultPct) }
     var reg by rememberSaveable { mutableStateOf(true) }
     var aberta by rememberSaveable { mutableStateOf(true) }
+    var tipo by rememberSaveable { mutableStateOf("eletro") }
+    var attrs by rememberSaveable { mutableStateOf(HashMap<String, String>()) }
+    var qualquer by rememberSaveable { mutableStateOf(false) }
     var erro by remember { mutableStateOf<String?>(null) }
     val forma = RoundedCornerShape(12.dp)
 
@@ -71,23 +74,36 @@ fun AddScreen(state: AppState, onClose: () -> Unit, onSaved: () -> Unit) {
             }
         )
         Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                "Com o modelo ou outro código, o app confirma o produto no anúncio ou na ficha técnica. Sem código, ele compara a descrição: informe tipo, marca e medida (BTU, litros, polegadas, GB).",
-                fontSize = 13.sp, color = Pal.FlatFg, lineHeight = 19.sp
-            )
+            CategoryFields(tipo, attrs, { tipo = it; erro = null }, { attrs = HashMap(it) })
+            if (tipo == "eletro") {
+                Text(
+                    "Com o modelo ou outro código, o app confirma o produto no anúncio ou na ficha técnica. Sem código, ele compara a descrição: informe tipo, marca e medida (BTU, litros, polegadas, GB).",
+                    fontSize = 13.sp, color = Pal.FlatFg, lineHeight = 19.sp
+                )
+            }
             OutlinedTextField(
                 value = nome, onValueChange = { nome = it; erro = null },
                 modifier = Modifier.fillMaxWidth(), shape = forma,
                 label = { Text("Descrição do produto") },
-                placeholder = { Text("Ex.: Ar-condicionado portátil LG Dual Inverter 14.000 BTU frio") },
+                placeholder = {
+                    Text(
+                        when (tipo) {
+                            "remedio" -> "Ex.: Losartana potássica 50mg 30 comprimidos"
+                            "movel" -> "Ex.: Guarda-roupa casal 6 portas"
+                            else -> "Ex.: Ar-condicionado portátil LG Dual Inverter 14.000 BTU frio"
+                        }
+                    )
+                },
                 minLines = 2, maxLines = 3
             )
+            if (tipo == "eletro" || tipo == "outros") {
             OutlinedTextField(
                 value = modelo, onValueChange = { modelo = it; erro = null },
                 modifier = Modifier.fillMaxWidth(), singleLine = true, shape = forma,
                 label = { Text("Modelo (recomendado)") },
                 placeholder = { Text("Ex.: LP1419IVSM") }
             )
+            }
             OutlinedTextField(
                 value = codigos, onValueChange = { codigos = it; erro = null },
                 modifier = Modifier.fillMaxWidth(), singleLine = true, shape = forma,
@@ -98,7 +114,7 @@ fun AddScreen(state: AppState, onClose: () -> Unit, onSaved: () -> Unit) {
             OutlinedTextField(
                 value = categoria, onValueChange = { categoria = it },
                 modifier = Modifier.fillMaxWidth(), singleLine = true, shape = forma,
-                label = { Text("Categoria (opcional)") }
+                label = { Text("Etiqueta (opcional)") }
             )
             OutlinedTextField(
                 value = link, onValueChange = { link = it; erro = null },
@@ -132,7 +148,9 @@ fun AddScreen(state: AppState, onClose: () -> Unit, onSaved: () -> Unit) {
             AppCard(padding = 16.dp) {
                 SwitchRow("Fontes cadastradas", "Lê os links informados acima", reg, { reg = it })
                 Rule()
-                SwitchRow("Busca em grandes lojas", "Lojas da aba Fontes e busca livre, só em grandes varejistas", aberta, { aberta = it })
+                SwitchRow("Pesquisar nas lojas", "Lojas da categoria e busca livre em grandes varejistas", aberta, { aberta = it })
+                Rule()
+                SwitchRow("Busca aberta", "Aceita qualquer loja .br. Confira antes de comprar nas não verificadas.", qualquer, { qualquer = it })
             }
             val msg = erro
             if (msg != null) Text(msg, color = Pal.Danger, fontSize = 13.sp)
@@ -150,7 +168,7 @@ fun AddScreen(state: AppState, onClose: () -> Unit, onSaved: () -> Unit) {
                         val a = if (alvo.isBlank()) null else PriceParser.parseMoney(alvo)
                         if (n.isEmpty()) {
                             erro = "Informe a descrição do produto."
-                        } else if (m.isEmpty() && codigos.isBlank() && lista.isEmpty() && n.split(Regex("\\s+")).size < 3) {
+                        } else if (tipo == "eletro" && m.isEmpty() && codigos.isBlank() && lista.isEmpty() && n.split(Regex("\\s+")).size < 3) {
                             erro = "Sem modelo, descreva melhor: tipo, marca e medida do produto."
                         } else if (lista.any { !(it.startsWith("http://") || it.startsWith("https://")) }) {
                             erro = "Cada link precisa começar com https:// (um por linha)"
@@ -160,7 +178,10 @@ fun AddScreen(state: AppState, onClose: () -> Unit, onSaved: () -> Unit) {
                             val p = Product(
                                 id = Repo.newId(),
                                 name = n,
-                                model = m,
+                                model = if (tipo == "eletro" || tipo == "outros") m else "",
+                                tipo = tipo,
+                                attrs = attrs.filterValues { it.isNotBlank() },
+                                openWeb = qualquer,
                                 codes = codigos.trim(),
                                 keepDays = guardar,
                                 category = categoria.trim(),

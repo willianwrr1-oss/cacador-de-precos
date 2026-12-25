@@ -5,6 +5,7 @@ import com.willian.cacadorprecos.data.Settings
 import com.willian.cacadorprecos.data.StoreDef
 import com.willian.cacadorprecos.data.StoreStatus
 import com.willian.cacadorprecos.data.Stores
+import com.willian.cacadorprecos.data.Txt
 import com.willian.cacadorprecos.data.Fmt
 import com.willian.cacadorprecos.data.certezaDe
 import com.willian.cacadorprecos.data.chaveAnuncio
@@ -67,7 +68,7 @@ object PriceFetcher {
     private val navegador = Mutex()
 
     suspend fun fetch(p: Product, s: Settings): Result = withContext(Dispatchers.IO) {
-        val m = Matcher(p.name, p.model, p.codes)
+        val m = Matcher.de(p)
         val status = HashMap<String, StoreStatus>()
         val linkMsgs = HashMap<String, String>()
         val quotes = ArrayList<Quote>()
@@ -95,7 +96,7 @@ object PriceFetcher {
 
         // Frente 2: busca nas lojas da lista, três por vez
         if (s.openSearch && p.searchOpen) {
-            val lojas = Stores.ALL.filter { !it.web && it.name !in s.disabledStores && it.name !in comLink }
+            val lojas = Stores.ALL.filter { !it.web && p.tipo in it.tipos && it.name !in s.disabledStores && it.name !in comLink }
             val vagas = Semaphore(3)
             coroutineScope {
                 lojas.map { st ->
@@ -111,15 +112,19 @@ object PriceFetcher {
             if (web != null) {
                 val jaTem = quotes.filter { it.certeza >= 2 }.map { it.store }.toSet() + comLink +
                     p.links.map { Stores.nameFor(it.url) } + s.disabledStores
-                val r = protegido { buscaLivre(web, s, m, jaTem) }
+                val r = protegido { buscaLivre(web, s, m, jaTem, p.openWeb) }
                 status[web.name] = r.status
                 quotes.addAll(r.quotes)
             }
         }
 
         val aceitos = quotes.filter { (!it.similar || p.allowSimilar) && (it.como == "link" || chaveAnuncio(it.url, it.title) !in p.recusados) }
-        val bons = semDestoantes(aceitos, p)
-        for (q in aceitos - bons.toSet()) {
+        // genérico aparece identificado ao lado da loja
+        val marcados = aceitos.map {
+            if (p.tipo == Categorias.REMEDIO && Txt.norm(it.title).contains("generico")) it.copy(store = it.store + " (genérico)") else it
+        }
+        val bons = semDestoantes(marcados, p)
+        for (q in marcados - bons.toSet()) {
             status[q.store] = StoreStatus(false, System.currentTimeMillis(), Fmt.money(q.price) + " ignorado, baixo demais para este produto: \"" + q.title.take(60) + "\"")
         }
         Result(bons, status, linkMsgs)
@@ -263,21 +268,22 @@ object PriceFetcher {
     // ---------- busca livre ----------
 
     /** Pesquisa na web e abre só páginas de grandes lojas (lista em [Stores.CONFIAVEIS]). */
-    private suspend fun buscaLivre(st: StoreDef, s: Settings, m: Matcher, jaTem: Set<String>): Leitura {
+    private suspend fun buscaLivre(st: StoreDef, s: Settings, m: Matcher, jaTem: Set<String>, qualquer: Boolean): Leitura {
         val links = LinkedHashMap<String, String>() // loja -> endereço
         for (q in m.consultas().take(2)) {
             val url = Stores.searchUrl(st, s, "$q preço comprar")
             var achados = tentar { WebSearch.links(Http.get(url), url) } ?: emptyList()
             if (achados.isEmpty()) achados = tentar { val u = WebSearch.reserva("$q preço comprar"); WebSearch.links(naveg(u), u) } ?: emptyList()
             for (u in achados) {
-                val loja = Stores.confiavel(u) ?: continue
+                // com a busca aberta, loja desconhecida também entra (marcada como não verificada na tela)
+                val loja = Stores.confiavel(u) ?: (if (qualquer && !Stores.verificada(u)) Stores.aberta(u) else null)?.let { if (Stores.verificada(u) || Stores.confiavel(u) != null) it else "$it (não verificada)" } ?: continue
                 if (loja !in jaTem) links.putIfAbsent(loja, u)
             }
-            if (links.size >= 6) break
+            if (links.size >= (if (qualquer) 10 else 6)) break
             delay(500)
         }
         val quotes = ArrayList<Quote>()
-        for ((loja, u) in links.entries.take(7)) {
+        for ((loja, u) in links.entries.take(if (qualquer) 10 else 7)) {
             val pg = abrirProduto(u, m) { it.preco == null } ?: continue
             val preco = pg.preco ?: continue
             if (pg.indisponivel) continue
@@ -299,7 +305,7 @@ object PriceFetcher {
             quotes,
             when {
                 bons > 0 -> StoreStatus(true, now, "OK")
-                links.isEmpty() -> StoreStatus(false, now, "Nenhuma página nova de grande loja encontrada")
+                links.isEmpty() -> StoreStatus(false, now, if (qualquer) "Nenhuma página nova encontrada" else "Nenhuma página nova de grande loja encontrada")
                 else -> StoreStatus(false, now, links.size.toString() + " páginas abertas, nenhuma confirmada com preço")
             }
         )
@@ -404,7 +410,8 @@ object PriceFetcher {
             p.history.size >= 3 -> mediana(p.history.map { it.price }) * 0.35
             else -> 0.0
         }
-        return qs.filter { it.como == "link" || it.price >= piso }
+        // genérico costuma custar muito menos que o de marca: não entra no corte
+        return qs.filter { it.como == "link" || it.store.endsWith("(genérico)") || it.price >= piso }
     }
 
     private fun mediana(v: List<Double>): Double = v.sorted()[v.size / 2]

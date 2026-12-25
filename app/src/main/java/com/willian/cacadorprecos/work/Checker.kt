@@ -65,7 +65,7 @@ object Checker {
     private suspend fun checkOne(ctx: Context, id: String): Resultado? {
         // leituras antigas que a regra atual não aceitaria (peça, outro modelo) saem do histórico
         Repo.state.value.products.firstOrNull { it.id == id }?.let { p ->
-            val m = Matcher(p.name, p.model, p.codes)
+            val m = Matcher.de(p)
             Repo.descartar(id) {
                 it.how != "link" && it.how != "manual" && it.title.isNotBlank() && p.links.none { l -> l.url == it.url } &&
                     m.avaliar(it.title).nivel == Nivel.NAO

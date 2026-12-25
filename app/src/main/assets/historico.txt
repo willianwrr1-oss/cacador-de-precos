@@ -1,3 +1,10 @@
+## 1.10.0 - 24/12/2026
+- Categorias no cadastro: Eletro, Remédio, Móvel e Outros, cada uma com seus campos e regras; campo em branco não é conferido
+- Remédio confere dosagem, forma e quantidade, com opção de aceitar genérico, e não usa preço de clube ou assinante
+- Farmácias e lojas de móveis novas
+- Busca aberta, por produto: aceita qualquer loja .br, marcada como não verificada
+- Botão "Pesquisar no Google Shopping" e opção de acompanhar o link ao guardar um preço
+
 ## 1.9.4 - 24/12/2026
 - Cada produto mostra "Pesquisando preços…" durante a busca e, no fim, o resultado: sem atualização no preço, queda, alta, primeiro preço, produto de volta, indisponível ou sem internet
 - A mesma mensagem aparece na tela quando a pesquisa termina com o app aberto

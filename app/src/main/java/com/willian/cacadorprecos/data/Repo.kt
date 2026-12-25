@@ -153,6 +153,9 @@ object Repo {
         o.put("codes", p.codes)
         o.put("keep", p.keepDays)
         o.put("cat", p.category)
+        o.put("tipo", p.tipo)
+        o.put("attrs", JSONObject().also { j -> p.attrs.forEach { (k, v) -> j.put(k, v) } })
+        o.put("web", p.openWeb)
         if (p.targetPrice != null) o.put("target", p.targetPrice)
         o.put("pct", p.alertPct)
         o.put("cmp", p.compare)
@@ -183,6 +186,14 @@ object Repo {
         codes = o.optString("codes"),
         keepDays = o.optInt("keep", 30),
         category = o.optString("cat"),
+        tipo = o.optString("tipo").ifBlank { "eletro" },
+        attrs = o.optJSONObject("attrs")?.let { j ->
+            val m = HashMap<String, String>()
+            val ks = j.keys()
+            while (ks.hasNext()) { val k = ks.next(); m[k] = j.optString(k) }
+            m
+        } ?: emptyMap(),
+        openWeb = o.optBoolean("web", false),
         targetPrice = o.dbl("target"),
         alertPct = o.optInt("pct", 5),
         compare = o.optString("cmp", "ultimo"),

@@ -65,6 +65,9 @@ object PriceParser {
             val depois = t.substring(m.range.last + 1, (m.range.last + 26).coerceAtMost(t.length))
             if (Regex("""\d+\s*x\s*(de|sem juros( de)?|iguais de)?\s*$""").containsMatchIn(antes)) continue
             if (Regex("""(parcelas?( de)?|frete( de)?|entrega( por)?|cupom( de)?|economize|economia de|desconto de|ganhe|cashback( de)?|acima de|a partir de r\$ [\d.,]+ em)\s*$""").containsMatchIn(antes)) continue
+            // preço só para clube, assinatura ou programa de laboratório
+            if (Regex("""(clube|assinantes?|assinatura|programa de desconto|programa do laboratorio)\s*:?\s*(por)?\s*$""").containsMatchIn(antes)) continue
+            if (Regex("""^\s*(no clube|para assinantes?|na assinatura|no programa)""").containsMatchIn(depois)) continue
             if (Regex("""^\s*(/\s*mes|por mes|de volta|de cashback|de desconto|off\b|em cupom|de frete)""").containsMatchIn(depois)) continue
             if (Regex("""\b(de|era|antes)\s*:?\s*$""").containsMatchIn(antes) && Regex("""^.{0,12}?\b(por|agora)\b|^\s*r\$""").containsMatchIn(depois)) {
                 riscados.add(v)

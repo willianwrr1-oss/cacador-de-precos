@@ -1,5 +1,6 @@
 package com.willian.cacadorprecos.net
 
+import com.willian.cacadorprecos.data.Product
 import com.willian.cacadorprecos.data.Txt
 
 /** Quanta certeza existe de que o anúncio é o produto cadastrado. */
@@ -15,7 +16,13 @@ data class Avaliacao(val nivel: Nivel, val nota: Double, val motivo: String = ""
  * Ordem: recusa o que é claramente outro item (acessório, usado, medida, versão ou marca
  * diferente); depois procura o código; só então compara a descrição.
  */
-class Matcher(desc: String, model: String, extraCodes: String = "") {
+class Matcher(
+    private val desc: String,
+    model: String,
+    extraCodes: String = "",
+    private val tipo: String = Categorias.ELETRO,
+    private val attrs: Map<String, String> = emptyMap()
+) {
 
     private val descN = limpar(desc)
     private val modelN = limpar(model)
@@ -106,6 +113,10 @@ class Matcher(desc: String, model: String, extraCodes: String = "") {
     }
 
     fun avaliar(titulo: String, cartao: String = ""): Avaliacao {
+        if (tipo != Categorias.ELETRO) {
+            val temCod = temCodigo && (temCodigoEm(titulo) || cartao.isNotBlank() && temCodigoEm(cartao))
+            return Categorias.avaliar(tipo, desc, attrs, titulo, temCod)
+        }
         val t = limpar(titulo)
         val pal = palavrasDe(t)
         if (pal.isEmpty()) return Avaliacao(Nivel.NAO, 0.0, "sem título")
@@ -176,6 +187,9 @@ class Matcher(desc: String, model: String, extraCodes: String = "") {
      * só o código; marca e descrição curta com o código; descrição curta sozinha.
      */
     fun consultas(): List<String> {
+        if (tipo != Categorias.ELETRO) {
+            return codes.take(1).map { it.uppercase() } + Categorias.consultas(tipo, desc, attrs)
+        }
         val curta = descricaoCurta()
         val out = ArrayList<String>()
         val cod = codes.firstOrNull()
@@ -249,6 +263,8 @@ class Matcher(desc: String, model: String, extraCodes: String = "") {
     }
 
     companion object {
+        fun de(p: Product): Matcher = Matcher(p.name, p.model, p.codes, p.tipo, p.attrs)
+
         private const val NOME = "zznomezz"
         private val STOP = setOf(
             "de", "da", "do", "das", "dos", "com", "para", "em", "um", "uma", "por", "sem", "e", "o", "a", "os", "as", "no", "na", "c", "p"

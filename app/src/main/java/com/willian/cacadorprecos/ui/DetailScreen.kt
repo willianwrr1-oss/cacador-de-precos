@@ -50,6 +50,7 @@ import com.willian.cacadorprecos.data.PricePoint
 import com.willian.cacadorprecos.data.ProductLink
 import com.willian.cacadorprecos.data.Repo
 import com.willian.cacadorprecos.data.Stores
+import com.willian.cacadorprecos.data.Txt
 import com.willian.cacadorprecos.data.chaveAnuncio
 import com.willian.cacadorprecos.net.Matcher
 import com.willian.cacadorprecos.net.PriceParser
@@ -75,6 +76,8 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit, onLer: (String
     var modEd by remember(id) { mutableStateOf(p.model) }
     var codEd by remember(id) { mutableStateOf(p.codes) }
     var catEd by remember(id) { mutableStateOf(p.category) }
+    var tipoEd by remember(id) { mutableStateOf(p.tipo) }
+    var attrsEd by remember(id) { mutableStateOf(p.attrs) }
     var alvoEd by remember(id) {
         mutableStateOf(p.targetPrice?.let { String.format(java.util.Locale("pt", "BR"), "%.2f", it) } ?: "")
     }
@@ -318,18 +321,22 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit, onLer: (String
                     "Descrição, modelo e códigos definem a busca. O código é procurado no anúncio e na ficha técnica da loja.",
                     fontSize = 12.sp, color = Pal.Muted, lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
                 )
+                CategoryFields(tipoEd, attrsEd, { tipoEd = it }, { attrsEd = it })
+                Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = descEd, onValueChange = { descEd = it },
                     modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
                     label = { Text("Descrição do produto") }, minLines = 2, maxLines = 3
                 )
                 Spacer(Modifier.height(8.dp))
+                if (tipoEd == "eletro" || tipoEd == "outros") {
                 OutlinedTextField(
                     value = modEd, onValueChange = { modEd = it },
                     modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), singleLine = true,
                     label = { Text("Modelo (recomendado)") }
                 )
                 Spacer(Modifier.height(8.dp))
+                }
                 OutlinedTextField(
                     value = codEd, onValueChange = { codEd = it },
                     modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), singleLine = true,
@@ -339,7 +346,7 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit, onLer: (String
                 OutlinedTextField(
                     value = catEd, onValueChange = { catEd = it },
                     modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), singleLine = true,
-                    label = { Text("Categoria (opcional)") }
+                    label = { Text("Etiqueta (opcional)") }
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
@@ -361,7 +368,16 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit, onLer: (String
                         } else if (alvoEd.isNotBlank() && alvo == null) {
                             Toast.makeText(ctx, "Preço-alvo inválido. Exemplo: 1.599,00", Toast.LENGTH_SHORT).show()
                         } else {
-                            Repo.editProduct(id) { it.copy(name = d, model = m, codes = codEd.trim(), category = catEd.trim(), targetPrice = alvo) }
+                            val regrasMudaram = tipoEd != p.tipo || attrsEd != p.attrs
+                            val modelo = if (tipoEd == "eletro" || tipoEd == "outros") m else ""
+                            Repo.editProduct(id) {
+                                it.copy(
+                                    name = d, model = modelo, codes = codEd.trim(), category = catEd.trim(), targetPrice = alvo,
+                                    tipo = tipoEd, attrs = attrsEd.filterValues { v -> v.isNotBlank() },
+                                    // regra nova: anúncios antes recusados e ofertas antigas são avaliados de novo
+                                    offers = if (regrasMudaram) emptyList() else it.offers
+                                )
+                            }
                             Scheduler.runOne(ctx, id)
                             Toast.makeText(ctx, "Dados salvos. Buscando preços…", Toast.LENGTH_SHORT).show()
                         }
@@ -391,6 +407,13 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit, onLer: (String
                 )
                 Rule()
                 SwitchRow(
+                    "Busca aberta",
+                    "Aceita qualquer loja .br na busca livre. Confira antes de comprar nas não verificadas.",
+                    p.openWeb,
+                    { v -> Repo.editProduct(id) { it.copy(openWeb = v) }; Scheduler.runOne(ctx, id) }
+                )
+                Rule()
+                SwitchRow(
                     "Aceitar anúncios parecidos",
                     "Desligado: só vale anúncio com o código confirmado ou com a descrição quase idêntica. Parecidos não geram alerta.",
                     p.allowSimilar,
@@ -405,8 +428,14 @@ fun DetailScreen(state: AppState, id: String, onBack: () -> Unit, onLer: (String
                     "Para lojas que bloqueiam a leitura automática. Abra a loja aqui dentro, entre no produto e toque em \"Usar este preço\". Ele entra na lista, no histórico e nos alertas, e vale por 3 dias.",
                     fontSize = 12.sp, color = Pal.Muted, lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
                 )
-                val busca = Matcher(p.name, p.model, p.codes).consultas().firstOrNull() ?: p.name
-                Stores.ALL.filter { !it.web }.chunked(2).forEach { linha ->
+                val busca = Matcher.de(p).consultas().firstOrNull() ?: p.name
+                ChipBtn(
+                    "Pesquisar no Google Shopping", false,
+                    { onLer("https://www.google.com/search?tbm=shop&hl=pt-BR&gl=br&q=" + Txt.enc(busca)) },
+                    Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Stores.ALL.filter { !it.web && p.tipo in it.tipos }.chunked(2).forEach { linha ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         linha.forEach { st ->
                             ChipBtn(st.name, false, { onLer(Stores.searchUrl(st, state.settings, busca)) }, Modifier.weight(1f))

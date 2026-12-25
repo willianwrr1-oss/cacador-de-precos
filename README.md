@@ -21,6 +21,11 @@ App Android que acompanha o preço de produtos, guarda o histórico e avisa quan
 - **Alerta:** queda em % sobre o último preço, a média ou o menor registrado; preço-alvo; novo menor preço.
 - **Dados:** ficam só no aparelho (`filesDir/dados.json`).
 
+## Categorias
+
+Eletro, Remédio, Móvel e Outros. Só a descrição é obrigatória: campo em branco não é conferido.
+A "Busca aberta" (por produto) aceita lojas .br fora da lista e as marca como não verificadas.
+
 ## Versões e Update
 
 - A versão vem da primeira linha `## x.y.z` de `app/src/main/assets/historico.txt`. Para lançar versão nova, escreva um bloco novo no topo desse arquivo e envie os arquivos.

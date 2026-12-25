@@ -43,6 +43,12 @@ data class Product(
     /** Por quantos dias as leituras ficam guardadas para comparação. */
     val keepDays: Int = 30,
     val category: String = "",
+    /** "eletro", "remedio", "movel" ou "outros": define as regras de comparação. */
+    val tipo: String = "eletro",
+    /** Campos da categoria (dosagem, medidas...). Em branco = não conferido. */
+    val attrs: Map<String, String> = emptyMap(),
+    /** Busca livre em qualquer loja .br, e não só nas grandes. */
+    val openWeb: Boolean = false,
     val targetPrice: Double? = null,
     val alertPct: Int = 5,
     /** "ultimo", "media" ou "menor" */
