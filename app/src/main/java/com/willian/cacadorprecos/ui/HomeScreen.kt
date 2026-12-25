@@ -89,7 +89,7 @@ fun HomeScreen(
                     else -> "Verificação automática a cada " + Fmt.interval(s.intervalMin)
                 }
                 Header(
-                    title = "Caçador de Preços",
+                    title = "Next Caçador de Preços",
                     subtitle = sub,
                     trailing = {
                         IconButton(onClick = onCheckAll) {

@@ -220,7 +220,7 @@ object Updater {
         if (_state.value.baixando) return
         if (!ctx.packageManager.canRequestPackageInstalls()) {
             _state.update {
-                it.copy(mensagem = "Ative a permissão \"Instalar apps desconhecidos\" para o Caçador de Preços, volte e toque de novo em Atualizar agora.", erro = false)
+                it.copy(mensagem = "Ative a permissão \"Instalar apps desconhecidos\" para o Next Caçador de Preços, volte e toque de novo em Atualizar agora.", erro = false)
             }
             try {
                 ctx.startActivity(
@@ -228,7 +228,7 @@ object Updater {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             } catch (e: Exception) {
-                _state.update { it.copy(mensagem = "Abra Configurações > Apps > Caçador de Preços e permita instalar apps desconhecidos.", erro = true) }
+                _state.update { it.copy(mensagem = "Abra Configurações > Apps > Next Caçador de Preços e permita instalar apps desconhecidos.", erro = true) }
             }
             return
         }

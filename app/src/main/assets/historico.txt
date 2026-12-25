@@ -1,3 +1,6 @@
+## 1.12.0 - 25/12/2026
+- O app passa a se chamar Next Caçador de Preços
+
 ## 1.11.0 - 25/12/2026
 - Fontes: botão "Adicionar loja", com nome, endereço de pesquisa e categorias; a loja incluída pode ser excluída
 - Texto da busca livre corrigido na tela Fontes

@@ -39,7 +39,7 @@ fun AboutDialog(onClose: () -> Unit) {
         title = { Text("Sobre", fontSize = 24.sp) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Caçador de Preços", color = Pal.Teal, fontSize = 24.sp, fontWeight = FontWeight.Medium)
+                Text("Next Caçador de Preços", color = Pal.Teal, fontSize = 24.sp, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(12.dp))
                 Text(
                     "Acompanha o preço dos produtos que você cadastra, guarda o histórico das leituras e avisa quando o valor cai. Busca nas lojas dos links cadastrados e em grandes varejistas.",
@@ -57,7 +57,7 @@ fun AboutDialog(onClose: () -> Unit) {
                 OutlinedButton(
                     onClick = {
                         val i = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + EMAIL))
-                            .putExtra(Intent.EXTRA_SUBJECT, "Caçador de Preços")
+                            .putExtra(Intent.EXTRA_SUBJECT, "Next Caçador de Preços")
                         try {
                             ctx.startActivity(i)
                         } catch (e: Exception) {

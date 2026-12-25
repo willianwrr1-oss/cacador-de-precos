@@ -1,4 +1,4 @@
-# Caçador de Preços
+# Next Caçador de Preços
 
 App Android que acompanha o preço de produtos, guarda o histórico e avisa quando o valor cai.
 
