@@ -32,6 +32,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +50,7 @@ import com.willian.cacadorprecos.ui.PrecosTheme
 import com.willian.cacadorprecos.ui.ReaderScreen
 import com.willian.cacadorprecos.ui.SettingsScreen
 import com.willian.cacadorprecos.ui.SourcesScreen
+import com.willian.cacadorprecos.ui.SplashScreen
 import com.willian.cacadorprecos.ui.UpdateBadge
 import com.willian.cacadorprecos.ui.UpdateScreen
 import com.willian.cacadorprecos.update.Updater
@@ -83,7 +85,11 @@ class MainActivity : ComponentActivity() {
             pedirNotificacao.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         setContent {
-            PrecosTheme { AppRoot() }
+            PrecosTheme {
+                // abertura só quando o app é aberto, não ao girar a tela
+                var abertura by rememberSaveable { mutableStateOf(savedInstanceState == null) }
+                if (abertura) SplashScreen(onFim = { abertura = false }) else AppRoot()
+            }
         }
     }
 
